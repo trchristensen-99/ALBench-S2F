@@ -81,17 +81,23 @@ def dual_labels(z) -> np.ndarray:
 
 
 def wide_onehot(seqs: list[str], flanks) -> np.ndarray:
-    """(N, 4, WIDE) with the real plasmid context either side of each 200-bp insert."""
+    """(N, 4, WIDE) with the real plasmid context either side of each 200-bp insert.
+
+    Vectorised over the whole block. The per-character Python loop this replaces was the
+    same mistake already made once in the motif scanner, and here it was worse: it runs
+    over every eval set at the end of every seed, so roughly 300,000 sequences x 240 bases
+    of pure-Python work per trained model. It is also what let a --smoke run saturate
+    forty-five cores for eleven minutes on a login node.
+    """
     up, dn = flanks
-    idx = {c: i for i, c in enumerate("ACGT")}
-    out = np.zeros((len(seqs), 4, WIDE), np.float32)
     pad = FLANK + SHIFT
-    for i, s in enumerate(seqs):
-        full = up[-pad:] + s[:INSERT].ljust(INSERT, "N") + dn[:pad]
-        for j, c in enumerate(full[:WIDE]):
-            k = idx.get(c)
-            if k is not None:
-                out[i, k, j] = 1.0
+    left, right = up[-pad:], dn[:pad]
+    buf = "".join(left + s[:INSERT].ljust(INSERT, "N") + right for s in seqs)
+    arr = np.frombuffer(buf.encode("ascii", "replace"), dtype=np.uint8).reshape(len(seqs), -1)
+    arr = arr[:, :WIDE]
+    out = np.zeros((len(seqs), 4, WIDE), np.float32)
+    for i, c in enumerate(b"ACGT"):
+        out[:, i, :] = arr == c
     return out
 
 
@@ -103,6 +109,13 @@ def main() -> int:
     ap.add_argument("--seeds", required=True, help="idx=seed[,idx=seed...]")
     ap.add_argument("--out-root", required=True)
     ap.add_argument("--save-weights", action="store_true")
+    ap.add_argument(
+        "--target",
+        default="both",
+        choices=["both", "k562", "hepg2"],
+        help="both = one trunk with two heads; a cell name = a single-head student for "
+        "that cell only, which is the SEPARATE arm the joint design is compared against",
+    )
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
 
@@ -116,9 +129,15 @@ def main() -> int:
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     mod = load_legnet()
 
+    COL = {"k562": 0, "hepg2": 1}
     z = np.load(a.pool, allow_pickle=True)
     tr_s = [str(s) for s in z["sequences"]][: a.D]
     tr_y = dual_labels(z)[: a.D]
+    # A single-head student keeps the (N, 1) shape so the loss, the predict path and the
+    # reporting below stay one code path -- the separate arm must differ from the joint one
+    # ONLY in how many cells one trunk serves, or the comparison measures two things.
+    if a.target != "both":
+        tr_y = tr_y[:, [COL[a.target]]]
     if len(tr_s) != a.D:
         raise SystemExit(f"{a.pool} holds {len(tr_s):,} rows, --D asked for {a.D:,}")
 
@@ -133,11 +152,24 @@ def main() -> int:
     vz = np.load(vcands[0], allow_pickle=True)
     va_s = [str(s) for s in vz["sequences"]]
     va_y = dual_labels(vz)
+    if a.target != "both":
+        va_y = va_y[:, [COL[a.target]]]
     if set(tr_s) & set(va_s):
         raise SystemExit("the training pool overlaps the validation set")
 
     if a.smoke:
         tr_s, tr_y, va_s, va_y = tr_s[:512], tr_y[:512], va_s[:512], va_y[:512]
+    # A smoke run must be small end to end. Truncating only train and validation left the
+    # eval battery at full size -- roughly 300,000 forward passes -- so a "512-row" smoke
+    # test saturated forty-five cores for eleven minutes on a login node. The eval cap
+    # below is what makes --smoke mean what it says.
+    smoke_cap = 256 if a.smoke else None
+
+    if dev == "cpu":
+        # A CPU fallback should never take the whole machine. torch defaults to every core,
+        # which is how an accidental CPU run becomes an excessive-CPU warning for everyone
+        # else on the node.
+        torch.set_num_threads(min(8, os.cpu_count() or 8))
 
     # The plasmid sequences themselves, not C.mpra_flanks, which returns one-hot (n, 4) and
     # would need decoding back to a string only to be re-encoded here. This is the same
@@ -187,7 +219,8 @@ def main() -> int:
         # The ONLY architectural change: two outputs instead of one. Everything upstream is
         # the published trunk, so these numbers sit on the same axes as the single-head ones.
         last = model.head[-1]
-        model.head[-1] = torch.nn.Linear(last.in_features, 2).to(dev)
+        n_out = 2 if a.target == "both" else 1
+        model.head[-1] = torch.nn.Linear(last.in_features, n_out).to(dev)
 
         bs, epochs = cfg["batch"], cfg["epochs"]
         steps = -(-n_tr // bs)
@@ -251,17 +284,21 @@ def main() -> int:
         preds, report = {}, {}
         pv = predict(model, va_x)
         preds["val_pred"] = pv
-        report["val"] = _four(pv, va_y)
+        report["val"] = _four(pv, va_y, a.target)
         for f in sorted(EVAL_DIR.glob("*_oracle.multicell.npz")):
             ez = np.load(f, allow_pickle=True)
             try:
                 ey = dual_labels(ez)
             except SystemExit:
                 continue
+            if a.target != "both":
+                ey = ey[:, [COL[a.target]]]
             es = [str(s) for s in ez["sequences"]]
+            if smoke_cap:
+                es, ey = es[:smoke_cap], ey[:smoke_cap]
             ep_ = predict(model, torch.tensor(wide_onehot(es, fl), device=dev))
             preds[f"pred_{f.name.split('_oracle')[0]}"] = ep_
-            report[f.name.split("_oracle")[0]] = _four(ep_, ey)
+            report[f.name.split("_oracle")[0]] = _four(ep_, ey, a.target)
 
         meta = {
             "name": name,
@@ -269,7 +306,7 @@ def main() -> int:
             "cfg": a.cfg,
             "pool": a.pool,
             "seed": seed,
-            "heads": ["k562", "hepg2"],
+            "heads": ["k562", "hepg2"] if a.target == "both" else [a.target],
             "loss": "mean of per-cell mse",
             "selected_on": "mean of the two validation Pearsons",
             "best_epoch": best_ep + 1,
