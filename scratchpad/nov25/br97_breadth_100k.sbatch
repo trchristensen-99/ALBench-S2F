@@ -47,6 +47,12 @@ for root in "$REPO/outputs/wed41" "$REPO/outputs/menu_retrain_v0" "$KOO/outputs/
   if ls "$d"/*_meta.json >/dev/null 2>&1; then echo "br97: $r already has a 100k cell at $d"; exit 0; fi
 done
 
+# Some pools are named for a size they do not reach: one *_d100000.npz holds 60,689 rows.
+# bench33 asserts on that, so check here and record it as a capacity limit instead of a
+# crash -- a reservoir that cannot fill the rung is a finding, not an error.
+n=$(.venv/bin/python -c "import numpy as np,sys; print(len(np.load(sys.argv[1],allow_pickle=True)['sequences']))" "$P")
+if [ "$n" -lt 100000 ]; then echo "SKIP $r: pool holds $n rows, short of 100000 -- capacity-limited"; exit 0; fi
+
 echo "br97: $r at 100k (tuned 100k recipe)"
 ARGS=(--D 100000 --cfg e500 --seeds 0=97236470,1=97236471,2=97236472
       --ctx 20 --save-weights --out-root "$KOO/outputs/br97")

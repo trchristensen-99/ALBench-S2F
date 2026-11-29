@@ -122,7 +122,15 @@ def main() -> int:
     if len(tr_s) != a.D:
         raise SystemExit(f"{a.pool} holds {len(tr_s):,} rows, --D asked for {a.D:,}")
 
-    vz = np.load(EVAL_DIR / "val_v0c.multicell.npz", allow_pickle=True)
+    # Located by pattern, not by name. The labeller names its output after the input
+    # file's stem, which is `val_V0`, not the asset key `val_v0c` -- and a hard-coded
+    # `val_v0c.multicell.npz` failed all eighteen dual-head arms on that alone.
+    vcands = sorted(EVAL_DIR.glob("*val*.multicell.npz"))
+    if not vcands:
+        raise SystemExit(f"no validation multicell file in {EVAL_DIR}; run mc94 first")
+    if len(vcands) > 1:
+        raise SystemExit(f"several validation candidates in {EVAL_DIR}: {[p.name for p in vcands]}")
+    vz = np.load(vcands[0], allow_pickle=True)
     va_s = [str(s) for s in vz["sequences"]]
     va_y = dual_labels(vz)
     if set(tr_s) & set(va_s):

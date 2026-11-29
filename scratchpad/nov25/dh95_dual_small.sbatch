@@ -41,7 +41,7 @@ D=${SIZES[$k]}; CFG=${CFGS[$k]}
 # trainer slices its own prefix, so one file serves every rung.
 POOL=$(ls "$KOO"/pools_multicell/${r}_d*.multicell.npz 2>/dev/null | head -1)
 [ -n "$POOL" ] || { echo "dh95: no multicell pool for $r"; exit 1; }
-[ -f "$KOO/eval_multicell/val_v0c.multicell.npz" ] || { echo "dh95: HepG2 validation labels missing (mc94)"; exit 1; }
+ls "$KOO"/eval_multicell/*val*.multicell.npz >/dev/null 2>&1 || { echo "HepG2 validation labels missing; run mc94"; exit 1; }
 echo "dh95: $r D=$D cfg=$CFG pool=$(basename "$POOL")"
 
 .venv/bin/python scratchpad/nov25/bench33_dual.py \
