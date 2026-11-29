@@ -113,6 +113,35 @@ class LegNetBank(SequenceModel):
         )
         return core.permute(0, 2, 1).contiguous()
 
+    # Which scalar a multi-output model contributes. A two-headed K562/HepG2 student emits
+    # (B, 2), and `p.reshape(-1)` would silently produce 2B values for a B-row batch -- so
+    # the reduction is explicit and the default refuses rather than guesses.
+    HEADS = {"k562": 0, "hepg2": 1, "mean": None, "diff": None, "sum": None}
+
+    def _reduce(self, p):
+        """(B, k) model output -> (B,), per `self.head`."""
+        if p.dim() == 1 or p.shape[-1] == 1:
+            return p.reshape(-1)
+        head = getattr(self, "head", None)
+        if head is None:
+            raise RuntimeError(
+                f"this bank's models emit {p.shape[-1]} values per sequence; set "
+                f"bank.head to one of {sorted(self.HEADS)} to say which scalar the "
+                "acquisition rule should score"
+            )
+        if head == "mean":
+            return p.mean(dim=-1)
+        if head == "sum":
+            return p.sum(dim=-1)
+        if head == "diff":
+            # The cell-specificity axis: acquiring where the two cells DISAGREE is a
+            # different experiment from acquiring where either is uncertain.
+            return p[..., 0] - p[..., 1]
+        idx = self.HEADS.get(head)
+        if idx is None:
+            raise RuntimeError(f"unknown head {head!r}; have {sorted(self.HEADS)}")
+        return p[..., idx]
+
     def _member_predictions(self, sequences) -> np.ndarray:
         """(n_members, N) reverse-complement-averaged predictions."""
         import torch
@@ -125,7 +154,7 @@ class LegNetBank(SequenceModel):
                 xr = x.flip(1).flip(2)
                 for mi, m in enumerate(self.models):
                     p = (m(x).float() + m(xr).float()) / 2
-                    out[mi, s : s + self.batch] = p.reshape(-1).cpu().numpy()
+                    out[mi, s : s + self.batch] = self._reduce(p).cpu().numpy()
         return out
 
     def predict(self, sequences) -> np.ndarray:
