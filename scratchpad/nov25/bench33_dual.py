@@ -116,6 +116,20 @@ def main() -> int:
         help="both = one trunk with two heads; a cell name = a single-head student for "
         "that cell only, which is the SEPARATE arm the joint design is compared against",
     )
+    ap.add_argument(
+        "--heads-mode",
+        default="shared",
+        choices=["shared", "split", "plus_diff"],
+        help="shared = one head, final Linear emits both cells; split = an independent "
+        "copy of the whole head per cell; plus_diff = shared head with a third output "
+        "trained directly on K562 - HepG2",
+    )
+    ap.add_argument(
+        "--hepg2-weight",
+        type=float,
+        default=1.0,
+        help="weight on the HepG2 term relative to K562 in the loss",
+    )
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
 
@@ -198,7 +212,10 @@ def main() -> int:
                 x[i : i + bs], 2, pos.expand(len(x[i : i + bs]), -1)[:, None, :].expand(-1, 4, -1)
             )
             p = (model(xb).float() + model(xb.flip(1).flip(2)).float()) / 2
-            out.append(p.cpu())
+            # LegNet squeezes its last dimension, so a one-output student returns (B,)
+            # while a two-output one returns (B, 2). Everything downstream indexes columns,
+            # so the shape is normalised here rather than special-cased in four places.
+            out.append(p.reshape(len(xb), -1).cpu())
         return torch.cat(out).numpy()
 
     out_dir = Path(a.out_root)
@@ -220,7 +237,17 @@ def main() -> int:
         # the published trunk, so these numbers sit on the same axes as the single-head ones.
         last = model.head[-1]
         n_out = 2 if a.target == "both" else 1
-        model.head[-1] = torch.nn.Linear(last.in_features, n_out).to(dev)
+        if a.target != "both" or a.heads_mode == "shared":
+            model.head[-1] = torch.nn.Linear(last.in_features, n_out).to(dev)
+        elif a.heads_mode == "plus_diff":
+            # A third output trained directly on the difference. The delta is what a
+            # two-cell library is for, and asking the trunk to emit it is not the same as
+            # subtracting two outputs that were each fitted to a cell.
+            model.head[-1] = torch.nn.Linear(last.in_features, 3).to(dev)
+        else:  # split: an independent copy of the whole head per cell
+            import copy
+
+            model.head = _SplitHead(model.head, last.in_features).to(dev)
 
         bs, epochs = cfg["batch"], cfg["epochs"]
         steps = -(-n_tr // bs)
@@ -249,9 +276,18 @@ def main() -> int:
                 rcm = torch.rand(len(ib), device=dev) > 0.5
                 xb = torch.where(rcm[:, None, None], xb.flip(1).flip(2), xb)
                 with torch.autocast("cuda", dtype=torch.float16):
-                    # Equal weight on the two cells. Unequal weights are a knob worth
-                    # sweeping later, but the default must not quietly privilege K562.
-                    loss = F.mse_loss(model(xb).float(), y_tr[ib])
+                    out = model(xb).float()
+                    yb = y_tr[ib]
+                    if out.shape[-1] == 3:
+                        # Columns 0,1 are the cells; column 2 is the difference, supervised
+                        # against the true delta rather than read off the other two.
+                        tgt = torch.cat([yb, (yb[:, :1] - yb[:, 1:2])], dim=1)
+                        w = torch.tensor([1.0, a.hepg2_weight, 1.0], device=dev)
+                    elif out.shape[-1] == 2:
+                        tgt, w = yb, torch.tensor([1.0, a.hepg2_weight], device=dev)
+                    else:
+                        tgt, w = yb, torch.tensor([1.0], device=dev)
+                    loss = (w * (out - tgt) ** 2).mean()
                 opt.zero_grad(set_to_none=True)
                 scaler.scale(loss).backward()
                 scaler.unscale_(opt)
@@ -261,8 +297,15 @@ def main() -> int:
                 sched.step()
                 tl.append(loss.item())
             p = predict(model, va_x)
-            rk, rh = pearson(p[:, 0], va_y[:, 0]), pearson(p[:, 1], va_y[:, 1])
-            rm = float(np.mean([rk, rh]))
+            # Over whatever heads this student has: both cells for a joint model, the one
+            # cell for a separate one. A hard-coded p[:, 1] crashes a single-head run, and
+            # selecting on K562 alone would make HepG2 a by-product of a model tuned for
+            # the other cell. Column 2 of plus_diff is excluded: the difference head is
+            # scored, not selected on, so all three modes are selected the same way.
+            per = [pearson(p[:, j], va_y[:, j]) for j in range(va_y.shape[1])]
+            rk = per[0]
+            rh = per[1] if len(per) > 1 else float("nan")
+            rm = float(np.mean(per))
             hist.append(
                 {
                     "epoch": ep + 1,
@@ -320,26 +363,63 @@ def main() -> int:
         if a.save_weights:
             torch.save(best_state, out_dir / f"{name}.pt")
         v = report["val"]
+        shown = " ".join(f"{k} {v[k]:.4f}" for k in sorted(v) if v[k] == v[k])
         print(
-            f"{name}: val k562 {v['r_k562']:.4f} hepg2 {v['r_hepg2']:.4f} "
-            f"delta {v['r_delta']:.4f} mean {v['r_mean']:.4f} "
+            f"{name} [{a.target}/{a.heads_mode}]: val {shown} "
             f"({time.time() - t0:.0f}s, best epoch {best_ep + 1})",
             flush=True,
         )
     return 0
 
 
-def _four(pred: np.ndarray, true: np.ndarray) -> dict:
-    """The four numbers. The delta is the one a shared-trunk model can fail while the
-    per-cell numbers both look fine."""
-    return {
+class _SplitHead(torch.nn.Module):
+    """An independent copy of the whole head per cell, on the shared trunk output.
+
+    `shared` lets the two cells differ only in a final linear read-out of one common
+    representation. This gives each cell its own non-linear read-out while the trunk stays
+    shared -- the middle point between one model and two. Whether that extra freedom buys
+    anything on the DELTA is the question it exists to answer.
+    """
+
+    def __init__(self, base, in_features: int) -> None:
+        super().__init__()
+        import copy
+
+        self.k = copy.deepcopy(base)
+        self.h = copy.deepcopy(base)
+        self.k[-1] = torch.nn.Linear(in_features, 1)
+        self.h[-1] = torch.nn.Linear(in_features, 1)
+
+    def forward(self, x):
+        return torch.cat([self.k(x), self.h(x)], dim=-1)
+
+
+def _four(pred: np.ndarray, true: np.ndarray, target: str = "both") -> dict:
+    """The reported numbers.
+
+    For a joint student that is the two cells, their difference and their mean. For a
+    single-head student it is only the cell it was trained on: a delta needs two heads,
+    and manufacturing one from a single output would be a number with no model behind it.
+    """
+    if target != "both" or pred.shape[1] == 1:
+        r = pearson(pred[:, 0], true[:, 0])
+        return {f"r_{target}": r, "r_mean": r}
+    out = {
         "r_k562": pearson(pred[:, 0], true[:, 0]),
         "r_hepg2": pearson(pred[:, 1], true[:, 1]),
+        # The axis a two-cell library exists for. A shared trunk can score well in both
+        # cells by learning only what they share; this is what reveals that.
         "r_delta": pearson(pred[:, 0] - pred[:, 1], true[:, 0] - true[:, 1]),
         "r_mean": float(
             np.mean([pearson(pred[:, 0], true[:, 0]), pearson(pred[:, 1], true[:, 1])])
         ),
     }
+    if pred.shape[1] > 2:
+        # plus_diff emits the difference directly. Both are reported, because whether
+        # predicting the delta beats subtracting two cell predictions is exactly what
+        # that head exists to test, and quoting one would hide the answer.
+        out["r_delta_head"] = pearson(pred[:, 2], true[:, 0] - true[:, 1])
+    return out
 
 
 if __name__ == "__main__":

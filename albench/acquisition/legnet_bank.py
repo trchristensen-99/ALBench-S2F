@@ -84,7 +84,31 @@ class LegNetBank(SequenceModel):
         self.models = []
         for p in self.paths:
             m = mod.LegNet(**ARCH).to(self.device)
-            m.load_state_dict(torch.load(p, map_location=self.device))
+            sd = torch.load(p, map_location=self.device)
+            # A two-headed K562/HepG2 student's final Linear emits 2 (or 3, with an
+            # explicit difference output) where the single-cell architecture emits 1, so
+            # load_state_dict would fail on a size mismatch. Resize the read-out to match
+            # the checkpoint rather than refuse it; `head` then says which scalar the
+            # acquisition rule scores.
+            import re as _re
+
+            idx = [int(x) for k in sd for x in _re.findall(r"^head\.(\d+)\.weight$", k)]
+            if idx:
+                key = f"head.{max(idx)}.weight"
+                last = m.head[-1]
+                n_out = int(sd[key].shape[0])
+                if getattr(last, "out_features", n_out) != n_out:
+                    m.head[-1] = torch.nn.Linear(last.in_features, n_out).to(self.device)
+            elif any(k.startswith("head.k.") or k.startswith("head.h.") for k in sd):
+                # A `split` two-headed student keeps a whole head per cell, which is a
+                # different module tree than LegNet(**ARCH) builds. Say so plainly rather
+                # than fail inside load_state_dict with a wall of missing keys.
+                raise RuntimeError(
+                    f"{p} is a split-head two-cell student; LegNetBank builds the "
+                    "single-trunk architecture and cannot load it. Use a shared or "
+                    "plus_diff bank for acquisition."
+                )
+            m.load_state_dict(sd)
             m.eval()
             self.models.append(m)
         C = _bench_common()
