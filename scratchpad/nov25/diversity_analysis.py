@@ -45,6 +45,7 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -297,6 +298,11 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--sample", type=int, default=12_000, help="sequences scanned per group")
     ap.add_argument(
+        "--reservoir-sizes",
+        default="",
+        help="comma list of reservoirs to profile at every nested size, e.g. 'genomic,random'",
+    )
+    ap.add_argument(
         "--selections",
         default="",
         help="glob of run_al selection files to analyse as well, e.g. '<pools>/sel_*.npz'",
@@ -321,7 +327,14 @@ def main() -> int:
     print(f"vocabulary: {len(motifs)} motifs after clustering at {a.cluster_at}", flush=True)
 
     rng = np.random.default_rng(0)
-    rec: dict = {"source": SOURCE, "sizes": {}, "arms": {}, "selected": {}, "motif_names": names}
+    rec: dict = {
+        "source": SOURCE,
+        "sizes": {},
+        "arms": {},
+        "selected": {},
+        "reservoir": {},
+        "motif_names": names,
+    }
     jobs: list[tuple[str, str, Path, list[str]]] = [
         ("sizes", str(sz), POOLS / f"poolA_{sz}_d30000.npz", [f"{SOURCE}={sz}"]) for sz in SIZES
     ]
@@ -350,6 +363,18 @@ def main() -> int:
             if not src or not cand.exists():
                 continue
             jobs.append(("selected", sp.name.replace(".npz", ""), sp, ["@" + str(cand)]))
+
+    # Each reservoir's own corpus at every size it reaches. This is the axis the acquisition
+    # analysis cannot see: it compares what a rule TOOK against what it was offered, which
+    # says nothing about how a reservoir's own diversity behaves as the corpus grows. A
+    # reservoir whose effective motif count is flat in D is repeating itself, and that is
+    # exactly the capacity question a 4M order has to answer.
+    if a.reservoir_sizes:
+        for res in [r.strip() for r in a.reservoir_sizes.split(",") if r.strip()]:
+            for p in sorted(NEST.glob(f"{res}_d*.npz"), key=lambda q: q.stat().st_size):
+                m = re.search(rf"{re.escape(res)}_d(\d+)\.npz$", p.name)
+                if m:
+                    jobs.append(("reservoir", f"{res}@{int(m.group(1))}", p, ["@" + str(p)]))
 
     if a.nshards > 1:
         # Round-robin rather than contiguous blocks: the pool-size arms get steadily more
