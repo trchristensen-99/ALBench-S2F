@@ -276,7 +276,13 @@ def main() -> int:
                 rcm = torch.rand(len(ib), device=dev) > 0.5
                 xb = torch.where(rcm[:, None, None], xb.flip(1).flip(2), xb)
                 with torch.autocast("cuda", dtype=torch.float16):
-                    out = model(xb).float()
+                    # Reshape BEFORE branching. LegNet squeezes its last dimension, so a
+                    # one-output student returns (B,) and `out.shape[-1]` then reads the
+                    # BATCH SIZE rather than the number of outputs -- which sent every
+                    # single-cell run down the one-column branch and then broadcast (B,)
+                    # against (B, 1) into a (B, B) matrix of all pairwise differences.
+                    # The arms trained on that scored 0.33 where they should score 0.90.
+                    out = model(xb).float().reshape(len(xb), -1)
                     yb = y_tr[ib]
                     if out.shape[-1] == 3:
                         # Columns 0,1 are the cells; column 2 is the difference, supervised
