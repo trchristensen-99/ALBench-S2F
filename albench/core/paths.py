@@ -70,6 +70,16 @@ class Asset:
     pipelines into ``outputs/`` rather than downloaded into ``data/``, so this is
     where a built-in-place artefact is found without any per-machine config."""
     is_dir: bool = False
+    must_contain: tuple[str, ...] = ()
+    """Filenames a directory asset must hold to count as the asset at all.
+
+    Without this, "the directory exists and is non-empty" is the whole test, and a
+    stale directory sitting at the default path shadows the real one further down the
+    search order. That is not hypothetical: ``k562_test_sets`` resolved to a
+    pre-oracle_v3 copy whose genomic set is a different 40,718 sequences, so anything
+    scoring against it got r = 0.004 and looked like a broken model rather than the
+    wrong file.
+    """
 
 
 ASSETS: dict[str, Asset] = {}
@@ -242,6 +252,15 @@ _add(
         required_by=("MenuEnsemble evaluation", "albench menu evaluate"),
         fallbacks=("/grid/koo/home/shared/albench/data/test_sets",),
         repo_relpaths=("data/k562/test_sets_ag_s2_chrsplit",),
+        # All three sets, or it is not this asset. A pre-oracle_v3 directory survives at
+        # the default path on several machines; it holds genomic and ood under the old
+        # `oracle_labels` key and has no random_32k at all, so requiring the full set is
+        # what makes resolution fall through to the stamped chr-split copy.
+        must_contain=(
+            "genomic_oracle.npz",
+            "ood_oracle.npz",
+            "random_32k_oracle.npz",
+        ),
         is_dir=True,
     )
 )
@@ -339,7 +358,11 @@ def _usable(p: Path, asset: Asset) -> bool:
     if not p.exists():
         return False
     if asset.is_dir:
-        return p.is_dir() and any(p.iterdir())
+        if not (p.is_dir() and any(p.iterdir())):
+            return False
+        return all(
+            (p / name).exists() and (p / name).stat().st_size > 0 for name in asset.must_contain
+        )
     return p.stat().st_size > 0
 
 
@@ -386,12 +409,16 @@ def resolve(key: str, explicit: str | Path | None = None, *, required: bool = Tr
 
     if not required:
         return None
+    # Name the requirement when there is one: the most confusing way to fail here is for a
+    # directory to be sitting right at the default path and still not count as the asset.
+    needs = f"  must contain : {', '.join(asset.must_contain)}\n" if asset.must_contain else ""
     raise MissingAsset(
         f"\nMissing required asset: {key}\n"
         f"  what it is   : {asset.description}\n"
         f"  needed by    : {', '.join(asset.required_by) or 'various'}\n"
         f"  looked in    : ${asset.env_var}, paths.local.yaml, "
         f"{data_root() / asset.default_relpath}\n"
+        f"{needs}"
         f"  how to get it: {asset.how_to_get}\n"
         f"\nRun `albench doctor` to see the status of every asset at once.\n"
     )

@@ -8,7 +8,13 @@ from sklearn.linear_model import ElasticNetCV
 
 
 def enet_all_pos(V, yv, T, sub):
-    """V:(nval,N) val preds; T: dict set->(nte,N) test preds. Returns (dict set->pred, n_kept). Non-finite columns are dropped."""
+    """V:(nval,N) val preds; T: dict set->(nte,N) test preds. Returns (dict set->pred, n_kept, n_dropped).
+
+    Three values, not two: the docstring said two for long enough that a caller unpacking it
+    that way failed on every single combination it tried, and recorded the ValueError as a
+    per-combination result rather than crashing -- so the run looked like it had produced output.
+    ``n_dropped`` is the count of columns removed for being non-finite.
+    """
     ok = np.isfinite(V).all(0)
     for t in T.values():
         ok &= np.isfinite(t).all(0)

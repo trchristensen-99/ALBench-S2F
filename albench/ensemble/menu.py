@@ -275,19 +275,41 @@ TEST_SETS = ("genomic", "ood", "random_32k")
 
 
 def load_test_sets(
-    names: Sequence[str] = TEST_SETS, path: str | Path | None = None
+    names: Sequence[str] = TEST_SETS,
+    path: str | Path | None = None,
+    *,
+    allow_unstamped: bool = False,
 ) -> dict[str, tuple[list[str], np.ndarray]]:
     """The study's headline test sets as ``{name: (sequences, oracle_v3 labels)}`` from the ``k562_test_sets`` asset (or ``path``).
 
     ``genomic`` = held-out chr7/chr13 sequences, ``ood`` = designed out-of-distribution sequences, ``random_32k`` = 32,000 uniformly random
     sequences. These are the sets every number in the ledger is measured on, so a result computed here is comparable with ours.
+
+    The oracle stamp is checked, not assumed. A pre-oracle_v3 copy of these sets exists, under the same filenames, holding a *different*
+    genomic set (40,718 sequences rather than 31,435) under the old ``oracle_labels`` key. Loading it silently returns labels that are not
+    row-aligned with anything predicted here -- r against a good model comes out at 0.004, which reads as a broken student rather than the
+    wrong file. ``allow_unstamped=True`` is the deliberate escape, matching ``--allow-unstamped`` elsewhere in the CLI.
     """
     from albench.core.paths import resolve
 
     root = Path(resolve("k562_test_sets", path))
     out = {}
     for name in names:
-        z = np.load(root / f"{name}_oracle.npz", allow_pickle=True)
+        f = root / f"{name}_oracle.npz"
+        if not f.exists():
+            raise FileNotFoundError(
+                f"{f} is missing. The k562_test_sets asset resolved to {root}, which does not hold the "
+                f"'{name}' set; it needs one <set>_oracle.npz per set in {tuple(names)}. Point "
+                f"$ALBENCH_K562_TEST_SETS at a directory that has them, or pass path=."
+            )
+        z = np.load(f, allow_pickle=True)
+        stamp = str(z["oracle_id"]) if "oracle_id" in z.files else ""
+        if stamp != "oracle_v3" and not allow_unstamped:
+            raise ValueError(
+                f"{f} is stamped {stamp or '<unstamped>'}, not oracle_v3, so its labels are not comparable with the "
+                f"study's numbers. This is what a pre-oracle_v3 copy looks like. Pass allow_unstamped=True only if "
+                f"you mean to score against it."
+            )
         key = "oracle_mean" if "oracle_mean" in z.files else "oracle_labels"
         out[name] = ([str(x) for x in z["sequences"]], np.asarray(z[key], np.float32).ravel())
     return out

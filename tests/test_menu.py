@@ -254,7 +254,13 @@ def test_test_sets_load_and_evaluate(tmp_path):
     seqs = ["".join(rng.choice(list("ACGT"), 200)) for _ in range(50)]
     y = np.array([s.count("G") for s in seqs], np.float32)
     for name in ("genomic", "ood", "random_32k"):
-        np.savez(tmp_path / f"{name}_oracle.npz", sequences=np.array(seqs), oracle_mean=y)
+        # Stamped, because a real set is: load_test_sets refuses an unstamped directory.
+        np.savez(
+            tmp_path / f"{name}_oracle.npz",
+            sequences=np.array(seqs),
+            oracle_mean=y,
+            oracle_id=np.array("oracle_v3"),
+        )
     sets = load_test_sets(path=tmp_path)
     assert list(sets) == ["genomic", "ood", "random_32k"] and len(sets["ood"][0]) == 50
 
@@ -517,9 +523,41 @@ def test_evaluate_and_probes_work_on_a_context_ensemble(tiny, tmp_path):
     assert ens.screened_out == [] and len(probe_sequences()) > 1000
     assert ens.member_predictions(probe_sequences()[:50]).shape == (2, 50)
     for name in ("genomic", "ood", "random_32k"):
-        np.savez(tmp_path / f"{name}_oracle.npz", sequences=np.array(va_s), oracle_mean=va_y)
+        np.savez(
+            tmp_path / f"{name}_oracle.npz",
+            sequences=np.array(va_s),
+            oracle_mean=va_y,
+            oracle_id=np.array("oracle_v3"),
+        )
     res = evaluate(ens, path=tmp_path)
     assert list(res) == ["genomic", "ood", "random_32k"] and all(
         np.isfinite(v) for v in res.values()
     )
     assert res["genomic"] == pytest.approx(pearson(ens.predict(va_s), va_y))
+
+
+def test_load_test_sets_refuses_a_pre_oracle_v3_directory(tmp_path):
+    """The failure this guards against cost a day of confusion, so it gets a test.
+
+    A pre-oracle_v3 copy of these sets exists under the same filenames, holding a different
+    genomic set under the old ``oracle_labels`` key. Loading it returns labels that are not
+    row-aligned with anything predicted against them, and the symptom is a near-zero
+    correlation that reads as a broken student rather than the wrong file.
+    """
+    rng = np.random.default_rng(0)
+    seqs = ["".join(rng.choice(list("ACGT"), 200)) for _ in range(20)]
+    y = np.arange(20, dtype=np.float32)
+    for name in ("genomic", "ood", "random_32k"):
+        np.savez(tmp_path / f"{name}_oracle.npz", sequences=np.array(seqs), oracle_labels=y)
+
+    with pytest.raises(ValueError, match="oracle_v3"):
+        load_test_sets(path=tmp_path)
+
+    # The escape hatch is deliberate and still works.
+    sets = load_test_sets(path=tmp_path, allow_unstamped=True)
+    assert len(sets["genomic"][0]) == 20
+
+    # A directory missing one of the sets names which set, and where it looked.
+    (tmp_path / "random_32k_oracle.npz").unlink()
+    with pytest.raises(FileNotFoundError, match="random_32k"):
+        load_test_sets(path=tmp_path, allow_unstamped=True)
