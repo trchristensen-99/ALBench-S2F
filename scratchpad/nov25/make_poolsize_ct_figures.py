@@ -39,6 +39,7 @@ GREY = "#6b6b6b"
 RULE_COLOR = {
     "epistemic": BLUE,
     "random": GREY,
+    "random_draw": "#8c6d1f",
     "diversity_kmeans": GREEN,
     "coverage_epistemic": PURPLE,
     "coverage_random": ORANGE,
@@ -47,6 +48,7 @@ RULE_COLOR = {
 RULE_LABEL = {
     "epistemic": "uncertainty",
     "random": "random (control)",
+    "random_draw": "random, independent draws",
     "diversity_kmeans": "diversity (k-means++)",
     "coverage_epistemic": "activity coverage + unc.",
     "coverage_random": "activity coverage",
@@ -77,7 +79,11 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
     """How many candidates should acquisition choose from, as the corpus grows?"""
     fig, axes = plt.subplots(2, 2, figsize=(11, 7.4))
 
-    for col, (start, seedlab) in enumerate([(30000, "30k seed"), (300000, "300k seed")]):
+    # Say what the arm actually does. "30k seed" alone left it ambiguous how many sequences
+    # the rule is choosing, which is the number that makes the x-axis interpretable.
+    for col, (start, seedlab) in enumerate(
+        [(30000, "30k trained → select 30k → 60k"), (300000, "300k trained → select 150k → 450k")]
+    ):
         for row, (metric, mlab) in enumerate(
             [("genomic", "genomic"), ("ood", "high-activity designed")]
         ):
@@ -154,7 +160,7 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
     ax.axhspan(best - sd, best + sd, color=BLUE, alpha=0.10, zorder=0)
 
     fig.suptitle(
-        "Candidate-pool size: scale it with the corpus (~6×), not to a fixed number",
+        "Candidate-pool size: ~6× the corpus reaches a plateau — more does not help, and does not hurt",
         x=0.012,
         ha="left",
         fontsize=13,
@@ -163,8 +169,8 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
     fig.text(
         0.012,
         0.005,
-        "Shaded band = ±1 pilot sd for uncertainty at the 30k start (0.0017): differences inside it are not resolved. "
-        "Error bars are the sd over 3 independent pilot banks where replicates exist. "
+        "Shaded band = ±1 measured pilot sd at the 30k start (0.0020). Error bars are the sd over 3 independent pilot "
+        "banks — independent weights, selections and training seeds, not a re-run on the same rows. "
         "Hollow marker = acquisition scored only a 600,000 uniform subsample, so it is drawn at 600k, not at its 1.5M name.",
         fontsize=7.4,
         color=GREY,

@@ -610,6 +610,45 @@ def build_net(
     return net, int(verdict.n_params)
 
 
+# The tuned MPRA-LegNet schedule at each size (docs/TUNED_LEGNET.md). A menu configuration
+# is compared against a LegNet trained on this, so it is the right default for a
+# configuration that does not state its own horizon.
+TUNED_EPOCHS: dict[int, int] = {
+    10_000: 800,
+    30_000: 500,
+    100_000: 500,
+    300_000: 300,
+    1_000_000: 200,
+}
+
+
+def tuned_epochs(n_train: int) -> int:
+    """The tuned-LegNet epoch count for the nearest tabulated size at or below ``n_train``."""
+    below = [s for s in TUNED_EPOCHS if s <= n_train]
+    return TUNED_EPOCHS[max(below) if below else min(TUNED_EPOCHS)]
+
+
+def _with_default_epochs(cfg: dict[str, Any], n_train: int) -> dict[str, Any]:
+    """Give a configuration the tuned-LegNet horizon unless it states one of its own.
+
+    WHY THIS EXISTS. Menu members were previously bounded by a wall-clock budget
+    (``max_minutes_h100`` = 15 / 25 / 60 at 10k / 30k / 100k), not by an epoch count. Because
+    an epoch costs more on a bigger dataset, that produced the SAME median of 60 epochs at
+    every size -- 10.4, 24.5 and 71.8 minutes of training respectively -- while the LegNet
+    those members are benchmarked against runs 800 / 500 / 500. At 10k only 4 of 20 members
+    reached the budget and the menu is competitive; at 100k, 12 of 20 did and the stack gives
+    the menu zero weight. Comparing the two families under an eightfold difference in
+    training budget measures the budget, not the architecture.
+
+    A configuration that sets its own ``epochs`` -- which is what the architecture search
+    does when it has an opinion -- is left exactly as it is.
+    """
+    if any(k in cfg for k in ("epochs", "n_epochs", "max_epochs")):
+        return cfg
+    cfg["epochs"] = tuned_epochs(n_train)
+    return cfg
+
+
 def train_member(
     entry: MenuEntry,
     x_train: np.ndarray | Sequence[str],
@@ -663,6 +702,7 @@ def train_member(
 
         net = wrap(net, flank_ctx, shift_max)
     cap = max_minutes if max_minutes is not None else _cap_minutes(len(y_train), dev)
+    cfg = _with_default_epochs(dict(entry.train_config), len(y_train))
     t0 = time.time()
     with _harness_scope(patience, shift_by_wrapper=bool(flank_ctx)):
         model, info, _used = train_one(
@@ -671,7 +711,7 @@ def train_member(
             np.asarray(y_train, np.float32),
             x_va,
             np.asarray(y_val, np.float32),
-            dict(entry.train_config),
+            cfg,
             device=dev,
             max_sec=cap * 60,
             log=log,
