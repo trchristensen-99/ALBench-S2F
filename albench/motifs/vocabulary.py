@@ -120,6 +120,23 @@ class Motif:
         return Motif(self.mid + "_rc", self.name + "(-)", self.pwm[::-1, ::-1].copy())
 
 
+def _tf_name(raw: str) -> str:
+    """The TF name out of a MEME MOTIF line, without swallowing a version number.
+
+    The rule used to be ``raw.split(".")[-1]``, which turns "MA0004.1.Arnt" into "Arnt" as
+    intended but turns any accession ending in a version -- "M01234.10" -- into "10". In the
+    CIS-BP vocabulary that collapsed 969 motifs onto 597 distinct names, with a single "10"
+    standing in for dozens of different factors. Counting motifs still worked; naming them
+    did not, which is exactly what a motif-identity analysis needs.
+
+    So: take the last dot-component that is not purely a number, and fall back to the whole
+    string when every component is numeric.
+    """
+    parts = [p for p in raw.split(".") if p]
+    named = [p for p in parts if not p.isdigit()]
+    return named[-1] if named else raw
+
+
 def parse_meme(path: str | None = None) -> list[Motif]:
     path = path or _default_meme()
     motifs, cur, rows, width = [], None, [], None
@@ -132,7 +149,7 @@ def parse_meme(path: str | None = None) -> list[Motif]:
                 parts = line.split()
                 mid = parts[1]
                 name = parts[2] if len(parts) > 2 else mid
-                name = name.split(".")[-1]  # "MA0004.1.Arnt" -> "Arnt"
+                name = _tf_name(name)
                 cur, rows, width = (mid, name), [], None
             elif line.startswith("letter-probability"):
                 m = re.search(r"w=\s*(\d+)", line)

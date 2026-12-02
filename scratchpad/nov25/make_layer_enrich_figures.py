@@ -44,12 +44,12 @@ GREY = "#6b6b6b"
 # The architecture the study actually trains, from albench/acquisition/legnet_bank.py.
 # Channel widths are the EfficientNet-style block sizes; each block halves the length.
 BLOCKS = [
-    ("stem", "conv k=11\n64 ch", 240, 64),
-    ("main.0", "block\n80 ch", 120, 80),
-    ("main.1", "block\n96 ch", 60, 96),
-    ("main.2", "block\n112 ch", 30, 112),
-    ("main.3", "block\n128 ch", 15, 128),
-    ("head.2", "head\n→ 1", 1, 32),
+    ("stem", "Conv1d k=11\nBN · SiLU", "4→64", 240, 64),
+    ("main.0", "EffBlock\nSE · residual\n↓pool 2", "64→80", 120, 80),
+    ("main.1", "EffBlock\nSE · residual\n↓pool 2", "80→96", 60, 96),
+    ("main.2", "EffBlock\nSE · residual\n↓pool 2", "96→112", 30, 112),
+    ("main.3", "EffBlock\nSE · residual\n↓pool 2", "112→128", 15, 128),
+    ("head.2", "global pool\nLinear · SiLU\nLinear", "128→1", 1, 32),
 ]
 PROBED = {"stem", "main.0", "main.1", "main.2", "head.2"}
 # Measured on a trained 30k bank over 3,000 candidates (layer_probe.py).
@@ -85,11 +85,11 @@ def fig_layers(rows: list[dict], out: Path) -> None:
     # --- top: the architecture, with the probe sites marked
     ax = fig.add_subplot(gs[0, :])
     ax.set_axis_off()
-    ax.set_xlim(0, 10)
+    ax.set_xlim(0, 10.3)
     ax.set_ylim(-0.9, 2.4)
     x = 0.25
-    for key, label, length, ch in BLOCKS:
-        w = 1.35
+    for key, label, chans, length, ch in BLOCKS:
+        w = 1.48
         h = 0.30 + 0.95 * (ch / 128)
         probed = key in PROBED
         ax.add_patch(
@@ -103,11 +103,11 @@ def fig_layers(rows: list[dict], out: Path) -> None:
                 facecolor="#e8f1f8" if probed else "#f4f2ee",
             )
         )
-        ax.text(x + w / 2, 0.55, label, ha="center", va="center", fontsize=8.4)
+        ax.text(x + w / 2, 0.55, label, ha="center", va="center", fontsize=7.0)
         ax.text(
             x + w / 2,
             0.55 - h / 2 - 0.17,
-            f"L={length}",
+            f"{chans} ch · L={length}",
             ha="center",
             va="top",
             fontsize=7,
@@ -147,13 +147,14 @@ def fig_layers(rows: list[dict], out: Path) -> None:
                 xytext=(x + w + 0.02, 0.55),
                 arrowprops=dict(arrowstyle="->", color="#999", lw=1.2),
             )
-        x += w + 0.20
+        x += w + 0.14
     ax.text(
         0.25,
         -0.50,
-        "k-means++ / farthest-point was run on the mean-pooled activations at each marked site. "
-        "R² = how well a linear readout of that layer recovers the model's own prediction; "
-        "eff. dim = participation ratio.",
+        "The embedding is the BLOCK OUTPUT at each marked site, mean-pooled over position to one vector per sequence; "
+        "k-means++ / farthest-point then runs in that space.\n"
+        "R² = how well a linear readout of that layer recovers the model's own prediction; eff. dim = participation ratio "
+        "(both measured on a trained 30k bank over 3,000 candidates).",
         fontsize=7.6,
         color=GREY,
         va="top",
@@ -191,7 +192,7 @@ def fig_layers(rows: list[dict], out: Path) -> None:
             )
 
     fig.suptitle(
-        "Diversity is best measured near the OUTPUT, not in the convolutional trunk",
+        "Diversity is best measured near the OUTPUT — 30k seed bank, 540k pool, selecting 30k to reach D = 60k",
         x=0.012,
         ha="left",
         fontsize=13,

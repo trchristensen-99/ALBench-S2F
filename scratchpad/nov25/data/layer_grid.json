@@ -1,0 +1,134 @@
+[
+ {
+  "root": "ly81",
+  "tag": "u6_540k_diversity_Lhead_2",
+  "rule": "diversity",
+  "layer": "head 2",
+  "start": "30k seed",
+  "genomic": 0.1697073840694815,
+  "ood": 1.6599102641929646,
+  "random_32k": 0.16740251591895436,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_diversity_Lmain_0",
+  "rule": "diversity",
+  "layer": "main 0",
+  "start": "30k seed",
+  "genomic": 0.1782959518385134,
+  "ood": 2.306515579927459,
+  "random_32k": 0.17021586705342281,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_diversity_Lmain_1",
+  "rule": "diversity",
+  "layer": "main 1",
+  "start": "30k seed",
+  "genomic": 0.18204430025381033,
+  "ood": 2.2506196166127643,
+  "random_32k": 0.1646598187710433,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_diversity_Lmain_2",
+  "rule": "diversity",
+  "layer": "main 2",
+  "start": "30k seed",
+  "genomic": 0.17175943179798547,
+  "ood": 1.7150496760347476,
+  "random_32k": 0.164409784463807,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_diversity_Lstem",
+  "rule": "diversity",
+  "layer": "stem",
+  "start": "30k seed",
+  "genomic": 0.18265268639164456,
+  "ood": 2.052782048975297,
+  "random_32k": 0.18282436509258843,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_kmeanspp_Lhead_2",
+  "rule": "kmeanspp",
+  "layer": "head 2",
+  "start": "30k seed",
+  "genomic": 0.17319817726542577,
+  "ood": 2.0762123733392257,
+  "random_32k": 0.17276511552347876,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_kmeanspp_Lmain_0",
+  "rule": "kmeanspp",
+  "layer": "main 0",
+  "start": "30k seed",
+  "genomic": 0.17832573121508463,
+  "ood": 2.2150259104948113,
+  "random_32k": 0.1807379857360235,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_kmeanspp_Lmain_1",
+  "rule": "kmeanspp",
+  "layer": "main 1",
+  "start": "30k seed",
+  "genomic": 0.18148178913737187,
+  "ood": 2.464858969247244,
+  "random_32k": 0.1856592670177513,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_kmeanspp_Lmain_2",
+  "rule": "kmeanspp",
+  "layer": "main 2",
+  "start": "30k seed",
+  "genomic": 0.17705811746947947,
+  "ood": 2.1873128256537964,
+  "random_32k": 0.1832820145514849,
+  "n": 3
+ },
+ {
+  "root": "ly81",
+  "tag": "u6_540k_kmeanspp_Lstem",
+  "rule": "kmeanspp",
+  "layer": "stem",
+  "start": "30k seed",
+  "genomic": 0.18393834913159443,
+  "ood": 2.6219930079462253,
+  "random_32k": 0.1856024062471825,
+  "n": 3
+ },
+ {
+  "root": "ly93",
+  "tag": "g300_u6_diversity_Lmain_1",
+  "rule": "diversity",
+  "layer": "main 1",
+  "start": "300k seed",
+  "genomic": 0.07695212741149808,
+  "ood": 0.5701046491160403,
+  "random_32k": 0.059053234666108734,
+  "n": 3
+ },
+ {
+  "root": "ly93",
+  "tag": "g300_u6_diversity_Lmain_2",
+  "rule": "diversity",
+  "layer": "main 2",
+  "start": "300k seed",
+  "genomic": 0.07662268012699693,
+  "ood": 0.5479742440980625,
+  "random_32k": 0.05498159740385948,
+  "n": 3
+ }
+]

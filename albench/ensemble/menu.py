@@ -628,7 +628,9 @@ def tuned_epochs(n_train: int) -> int:
     return TUNED_EPOCHS[max(below) if below else min(TUNED_EPOCHS)]
 
 
-def _with_default_epochs(cfg: dict[str, Any], n_train: int) -> dict[str, Any]:
+def _with_default_epochs(
+    cfg: dict[str, Any], n_train: int, default_epochs: int | None = None
+) -> dict[str, Any]:
     """Give a configuration the tuned-LegNet horizon unless it states one of its own.
 
     WHY THIS EXISTS. Menu members were previously bounded by a wall-clock budget
@@ -645,7 +647,9 @@ def _with_default_epochs(cfg: dict[str, Any], n_train: int) -> dict[str, Any]:
     """
     if any(k in cfg for k in ("epochs", "n_epochs", "max_epochs")):
         return cfg
-    cfg["epochs"] = tuned_epochs(n_train)
+    # The per-size table is the source of truth when the caller passes it; TUNED_EPOCHS is
+    # the fallback for a direct train_member call that has no menu recipe in hand.
+    cfg["epochs"] = int(default_epochs) if default_epochs else tuned_epochs(n_train)
     return cfg
 
 
@@ -660,6 +664,7 @@ def train_member(
     index: int = 0,
     patience: int | None = None,
     max_minutes: float | None = None,
+    default_epochs: int | None = None,
     device: str | None = None,
     max_fwd_ms: float = 1e9,
     flank_ctx: int = FLANK_CTX,
@@ -702,7 +707,7 @@ def train_member(
 
         net = wrap(net, flank_ctx, shift_max)
     cap = max_minutes if max_minutes is not None else _cap_minutes(len(y_train), dev)
-    cfg = _with_default_epochs(dict(entry.train_config), len(y_train))
+    cfg = _with_default_epochs(dict(entry.train_config), len(y_train), default_epochs)
     t0 = time.time()
     with _harness_scope(patience, shift_by_wrapper=bool(flank_ctx)):
         model, info, _used = train_one(
@@ -1210,6 +1215,8 @@ def train_menu(
             device=device,
             flank_ctx=flank_ctx,
             shift_max=shift_max,
+            default_epochs=row.get("epochs"),
+            max_minutes=row.get("max_minutes_h100"),
             log=log,
         )
         if m is None:
