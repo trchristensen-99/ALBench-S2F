@@ -65,40 +65,64 @@ composition effects are plausible but unestablished.
 # production searches, where the question is different: produce architectures that are both
 # good AND mechanistically varied for a specific deliverable, so the menu can stand in for
 # "architecture" as a factor rather than for one lucky family.
-PROJECT_CONTEXT = """\
+# Context is TIERED so the search can be run at several levels of guidance and the levels
+# compared. ESSENTIALS is in every tier: it is the information whose absence produces an
+# avoidable failure rather than an interesting one -- a proposal that reimplements the input
+# window wrongly, or that is tuned for a 60-epoch schedule it will never be trained under,
+# is not evidence about architecture. The optional tiers are the arguable ones, and whether
+# they help is exactly what the ablation measures.
+ESSENTIALS = """\
+THINGS YOU WOULD OTHERWISE GET WRONG, so do not spend a proposal on them:
+  - The input you receive is ALREADY framed. It is the 200bp insert plus 20 real plasmid
+    bases on each side (240 total). Do not add padding, trim to 200, or try to locate the
+    insert -- just consume the 240 positions you are given.
+  - Augmentation is handled outside your model: the training window is shifted by up to +-10
+    real bases and predictions are averaged over both strands at evaluation. Do not
+    implement shift or reverse-complement augmentation yourself. You MAY make the
+    architecture reverse-complement equivariant by construction, which is a different thing
+    and is worth trying.
+  - You will be trained on a long schedule -- roughly 800 epochs at 10k training sequences,
+    500 at 30k and 100k, 300 at 300k, with one-cycle spanning the full horizon. Design for
+    convergence over that budget, not for a fast early peak.
+  - Scoring is on three very different distributions: held-out genomic sequences,
+    high-activity designed sequences, and uniformly random sequences. An architecture that
+    wins on one often loses on another.
+"""
+
+DELIVERABLE = """\
 WHY THIS SEARCH EXISTS. We are choosing what sequences to put on a ~3-4 million oligo MPRA
 library. Student models trained on candidate corpora are the measuring instrument: a corpus
-is judged by how well students generalise from it. So an architecture here is useful when it
-(a) scores well and (b) fails differently from the others, because a menu whose members all
-share a blind spot cannot separate "this corpus is better" from "this architecture likes
-this corpus".
-
-WHAT IS ALREADY ESTABLISHED, so you do not spend a proposal rediscovering it:
-  - The reference student is a LegNet-style 1D CNN: stem conv (k=11) then four
-    EfficientNet-ish blocks with squeeze-excite and residual connections, widths
-    64 -> 80 -> 96 -> 112 -> 128, halving length each block, then global pool and a small
-    MLP head. It is strong. Beating it is the bar; resembling it is not interesting.
-  - Long schedules matter more than they look: the per-size recipe is ~800 epochs at 10k,
-    ~500 at 30k and 100k, ~300 at 300k, with one-cycle spanning the full horizon. A design
-    that only looks good for 60 epochs is not useful to us.
-  - Reverse-complement handling is worth real accuracy. Predictions are averaged over both
-    strands at evaluation; an architecture that is RC-equivariant by construction gets that
-    for free and may do better.
-  - Known dead ends in this assay: EvoAug-style augmentation regressed accuracy; gradient
-    clipping was inert across its whole range; simply scaling parameters saturates.
-  - Muon is available as an optimiser and has helped some non-standard blocks.
-
-WHAT WE WANT YOU TO SPAN. Propose architectures that differ in MECHANISM, not in width or
-depth of the same idea: different ways of modelling motif detection, of combining motifs at
-range, of handling strand symmetry, of mixing positions, and of aggregating to a scalar. Two
-proposals that share a mechanism and differ in hyperparameters count as one proposal to us.
-
-WHAT THE MODEL IS SCORED ON. Held-out genomic sequences, high-activity designed sequences,
-and uniformly random sequences -- three very different distributions, and architectures that
-win on one often lose on another. Increasingly we also score the DIFFERENCE in activity
-between two cell types, which rewards representations that keep cell-type-distinguishing
-signal rather than collapsing to one activity scale.
+is judged by how well students generalise from it. An architecture is useful here when it
+(a) scores well and (b) fails DIFFERENTLY from the others, because a set of models sharing a
+blind spot cannot separate "this corpus is better" from "this architecture likes this
+corpus". Propose architectures that differ in MECHANISM -- how motifs are detected, how they
+are combined at range, how strand symmetry is handled, how positions are mixed, how the
+sequence is aggregated to a scalar. Two proposals sharing a mechanism and differing in width
+or depth count as one proposal.
 """
+
+REFERENCE = """\
+THE INCUMBENT. The reference student is a LegNet-style 1D CNN: a stem convolution (k=11),
+then four EfficientNet-ish blocks with squeeze-excite and residual connections, widths
+64 -> 80 -> 96 -> 112 -> 128, halving length each block, then global pooling and a small MLP
+head. It is strong, and beating it is the bar. Resembling it closely is not interesting.
+"""
+
+FOLKLORE = """\
+THINGS WE HAVE TRIED THAT DID NOT WORK, offered as information rather than instruction --
+they may simply not have been tried well, and a motivated attempt is still welcome:
+EvoAug-style augmentation regressed accuracy; gradient clipping was inert across its whole
+range; scaling parameters alone saturates. The Muon optimiser is available and has helped
+some non-standard blocks.
+"""
+
+TIERS: dict[str, tuple[str, ...]] = {
+    "essentials": (ESSENTIALS,),
+    "deliverable": (ESSENTIALS, DELIVERABLE),
+    "reference": (ESSENTIALS, DELIVERABLE, REFERENCE),
+    "full": (ESSENTIALS, DELIVERABLE, REFERENCE, FOLKLORE),
+    "none": (),
+}
 
 
 def build_arch_prompt(
@@ -110,13 +134,15 @@ def build_arch_prompt(
     max_params: int = 60_000_000,
     max_fwd_ms: float = 400.0,
     note: str | None = None,
-    context: bool | None = None,
+    context: str | None = None,
 ) -> tuple[str, str]:
     """-> (system, user). `history` entries: {idea, layers, n_params, score, ok, reason}."""
     sys_p = SYSTEM.format(n=n)
     parts = [TASK.format(D=D)]
-    if context if context is not None else os.environ.get("AL_ARCH_CONTEXT") == "1":
-        parts.append(PROJECT_CONTEXT)
+    tier = context or os.environ.get("AL_ARCH_CONTEXT", "none")
+    if tier not in TIERS:
+        raise ValueError(f"unknown context tier {tier!r}; have {sorted(TIERS)}")
+    parts.extend(TIERS[tier])
     parts.append(CONTRACT.format(seq_len=seq_len, max_params=max_params, max_fwd_ms=max_fwd_ms))
 
     tried = [h for h in history if h.get("ok")]
