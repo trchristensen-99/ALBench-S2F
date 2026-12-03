@@ -49,7 +49,7 @@ BLOCKS = [
     ("main.1", "EffBlock\nSE · residual\n↓pool 2", "80→96", 60, 96),
     ("main.2", "EffBlock\nSE · residual\n↓pool 2", "96→112", 30, 112),
     ("main.3", "EffBlock\nSE · residual\n↓pool 2", "112→128", 15, 128),
-    ("head.2", "global pool\nLinear · SiLU\nLinear", "128→1", 1, 32),
+    ("head.2", "global pool\nLinear→1", "128→1", 1, 32),
 ]
 PROBED = {"stem", "main.0", "main.1", "main.2", "head.2"}
 # Measured on a trained 30k bank over 3,000 candidates (layer_probe.py).
@@ -80,13 +80,13 @@ plt.rcParams.update(
 
 def fig_layers(rows: list[dict], out: Path) -> None:
     fig = plt.figure(figsize=(13.2, 7.4))
-    gs = fig.add_gridspec(2, 3, height_ratios=[0.55, 1.0], hspace=0.30, wspace=0.30)
+    gs = fig.add_gridspec(2, 3, height_ratios=[0.46, 1.0], hspace=0.22, wspace=0.30)
 
     # --- top: the architecture, with the probe sites marked
     ax = fig.add_subplot(gs[0, :])
     ax.set_axis_off()
     ax.set_xlim(0, 10.3)
-    ax.set_ylim(-0.9, 2.4)
+    ax.set_ylim(-0.75, 2.35)
     x = 0.25
     for key, label, chans, length, ch in BLOCKS:
         w = 1.48
@@ -106,7 +106,7 @@ def fig_layers(rows: list[dict], out: Path) -> None:
         ax.text(x + w / 2, 0.55, label, ha="center", va="center", fontsize=7.0)
         ax.text(
             x + w / 2,
-            0.55 - h / 2 - 0.17,
+            -0.12,
             f"{chans} ch · L={length}",
             ha="center",
             va="top",
@@ -150,7 +150,7 @@ def fig_layers(rows: list[dict], out: Path) -> None:
         x += w + 0.14
     ax.text(
         0.25,
-        -0.50,
+        -0.34,
         "The embedding is the BLOCK OUTPUT at each marked site, mean-pooled over position to one vector per sequence; "
         "k-means++ / farthest-point then runs in that space.\n"
         "R² = how well a linear readout of that layer recovers the model's own prediction; eff. dim = participation ratio "
@@ -166,33 +166,19 @@ def fig_layers(rows: list[dict], out: Path) -> None:
     pretty = {"genomic": "genomic", "ood": "high-activity designed", "random_32k": "random"}
     for j, metric in enumerate(("genomic", "ood", "random_32k")):
         ax = fig.add_subplot(gs[1, j])
+        LABEL = {"diversity": "farthest-point (LCMD)", "kmeanspp": "k-means++"}
         for rule, col, mk in (("diversity", BLUE, "o"), ("kmeanspp", ORANGE, "s")):
             sub = {r["layer"]: r for r in rows if r["rule"] == rule and r["start"] == "30k seed"}
             ys = [sub[L][metric] if L in sub and metric in sub[L] else np.nan for L in order]
-            ax.plot(range(len(order)), ys, marker=mk, ms=6, lw=2, color=col, label=rule)
+            ax.plot(range(len(order)), ys, marker=mk, ms=6, lw=2, color=col, label=LABEL[rule])
         ax.set_xticks(range(len(order)), [o.replace(" ", ".") for o in order], rotation=20)
         ax.set_ylabel(f"{pretty[metric]} MSE")
         ax.set_title(f"{'bcd'[j]}  {pretty[metric]}")
         if j == 0:
             ax.legend(fontsize=8)
-        # Mark the winner so the reversal is unmissable.
-        sub = {r["layer"]: r for r in rows if r["rule"] == "diversity" and r["start"] == "30k seed"}
-        ys = [sub[L][metric] for L in order if L in sub and metric in sub[L]]
-        if ys:
-            bi = int(np.argmin(ys))
-            ax.annotate(
-                "best",
-                xy=(bi, ys[bi]),
-                xytext=(0, -16),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
-                color=GREEN,
-                fontweight="semibold",
-            )
 
     fig.suptitle(
-        "Diversity is best measured near the OUTPUT — 30k seed bank, 540k pool, selecting 30k to reach D = 60k",
+        "Diversity is best measured near the OUTPUT — 30k seed bank, selecting 30k from 200k scored candidates",
         x=0.012,
         ha="left",
         fontsize=13,

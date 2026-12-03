@@ -136,9 +136,24 @@ def main() -> None:
 
     z = np.load(a.pool, allow_pickle=True)
     seqs = np.array([str(s) for s in z["sequences"]], dtype=object)
-    y = np.asarray(z["oracle_labels"], np.float32)
+    # Labels are OPTIONAL. No selection rule reads them (see the module docstring), and
+    # requiring them forces the whole candidate pool through the oracle before a single
+    # sequence is chosen -- about 9 hours per cell at 10M, to produce labels that are then
+    # thrown away for 98.5% of the rows. An unlabelled pool selects normally and its
+    # selection carries NaN labels, to be filled by labelling just the chosen rows.
+    if "oracle_labels" in z.files:
+        y = np.asarray(z["oracle_labels"], np.float32)
+    else:
+        y = np.full(len(seqs), np.nan, np.float32)
+        print(f"pool has no oracle_labels; {len(seqs):,} candidates will be scored unlabelled")
     if str(z.get("oracle_id", "")) and str(z["oracle_id"]) != "oracle_v3":
         raise SystemExit(f"pool was labelled by {z['oracle_id']}, not oracle_v3")
+
+    if a.seed_size and not np.isfinite(y[: a.seed_size]).all():
+        raise SystemExit(
+            f"the first {a.seed_size:,} rows are the already-labelled seed corpus and must "
+            "carry real oracle_labels; only the CANDIDATE rows may be unlabelled"
+        )
 
     if a.current and os.path.exists(a.current):
         cz = np.load(a.current, allow_pickle=True)

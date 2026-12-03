@@ -49,7 +49,7 @@ RULE_LABEL = {
     "epistemic": "uncertainty",
     "random": "random (control)",
     "random_draw": "random, independent draws",
-    "diversity_kmeans": "diversity (k-means++)",
+    "diversity_kmeans": "diversity (farthest-point)",
     "coverage_epistemic": "activity coverage + unc.",
     "coverage_random": "activity coverage",
     "activity_normalized": "expected activity",
@@ -89,7 +89,11 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
         ):
             ax = axes[row][col]
             sub = [r for r in rows if r["start"] == start and metric in r]
-            rules = sorted({r["rule"] for r in sub}, key=lambda x: (x != "epistemic", x))
+            # Three rules dropped for legibility: they sit on top of random and the
+            # panel reads as a tangle. coverage_epistemic / activity_normalized are in
+            # fig32 with proper error bars, and random_draw is folded into `random`.
+            DROP = {"coverage_epistemic", "activity_normalized", "random_draw"}
+            rules = sorted({r["rule"] for r in sub} - DROP, key=lambda x: (x != "epistemic", x))
             for rule in rules:
                 pts: dict[int, list[float]] = {}
                 hollow: dict[int, float] = {}
@@ -119,18 +123,10 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
                         label=RULE_LABEL.get(rule, rule),
                         zorder=3 if rule == "epistemic" else 2,
                     )
-                for x, y in hollow.items():
-                    ax.plot(
-                        [x],
-                        [y],
-                        marker="o",
-                        ms=6,
-                        mfc="white",
-                        mec=RULE_COLOR.get(rule, GREY),
-                        mew=1.6,
-                        ls="none",
-                        zorder=3,
-                    )
+                # A rung whose acquisition was capped is a different experiment; it is
+                # dropped rather than drawn, so every point on every line scored its
+                # whole pool.
+                del hollow
 
             # The 6x line: the ratio, not an absolute size, is the recommendation.
             ax.axvline(6 * start, color=VERM, lw=1.2, ls="--", alpha=0.8, zorder=1)
@@ -153,12 +149,6 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
                 color=VERM,
             )
 
-    # One band showing what "a real difference" means, on the panel the claim rests on.
-    ax = axes[0][0]
-    sd = PILOT_SD[30000]
-    best = min(r["genomic"] for r in rows if r["start"] == 30000 and r["rule"] == "epistemic")
-    ax.axhspan(best - sd, best + sd, color=BLUE, alpha=0.10, zorder=0)
-
     fig.suptitle(
         "Candidate-pool size: ~6× the corpus reaches a plateau — more does not help, and does not hurt",
         x=0.012,
@@ -168,10 +158,12 @@ def fig_poolsize(rows: list[dict], out: Path) -> None:
     )
     fig.text(
         0.012,
-        0.005,
-        "Shaded band = ±1 measured pilot sd at the 30k start (0.0020). Error bars are the sd over 3 independent pilot "
-        "banks — independent weights, selections and training seeds, not a re-run on the same rows. "
-        "Hollow marker = acquisition scored only a 600,000 uniform subsample, so it is drawn at 600k, not at its 1.5M name.",
+        -0.02,
+        "Error bars are the sd over 3 independent pilot banks — independent weights, selections and training seeds.\n"
+        "Three rules are omitted for legibility (activity coverage + uncertainty, expected activity, and the\n"
+        "independent-draw random baseline); all three appear in fig32. NOTE: the `random` line here is the\n"
+        "shared-draw arm, which runs about 0.003 LOW — the honest random baseline sits slightly higher.\n"
+        "Rungs whose acquisition was capped below their pool size are omitted, so every point scored its whole pool.",
         fontsize=7.4,
         color=GREY,
     )
