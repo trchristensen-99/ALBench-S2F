@@ -60,6 +60,47 @@ composition effects are plausible but unestablished.
 """
 
 
+# Opt-in context. The unguided prompt above exists to answer "what does a proposer reach for
+# with no steer?", and that baseline stays reproducible by leaving this off. It is ON for
+# production searches, where the question is different: produce architectures that are both
+# good AND mechanistically varied for a specific deliverable, so the menu can stand in for
+# "architecture" as a factor rather than for one lucky family.
+PROJECT_CONTEXT = """\
+WHY THIS SEARCH EXISTS. We are choosing what sequences to put on a ~3-4 million oligo MPRA
+library. Student models trained on candidate corpora are the measuring instrument: a corpus
+is judged by how well students generalise from it. So an architecture here is useful when it
+(a) scores well and (b) fails differently from the others, because a menu whose members all
+share a blind spot cannot separate "this corpus is better" from "this architecture likes
+this corpus".
+
+WHAT IS ALREADY ESTABLISHED, so you do not spend a proposal rediscovering it:
+  - The reference student is a LegNet-style 1D CNN: stem conv (k=11) then four
+    EfficientNet-ish blocks with squeeze-excite and residual connections, widths
+    64 -> 80 -> 96 -> 112 -> 128, halving length each block, then global pool and a small
+    MLP head. It is strong. Beating it is the bar; resembling it is not interesting.
+  - Long schedules matter more than they look: the per-size recipe is ~800 epochs at 10k,
+    ~500 at 30k and 100k, ~300 at 300k, with one-cycle spanning the full horizon. A design
+    that only looks good for 60 epochs is not useful to us.
+  - Reverse-complement handling is worth real accuracy. Predictions are averaged over both
+    strands at evaluation; an architecture that is RC-equivariant by construction gets that
+    for free and may do better.
+  - Known dead ends in this assay: EvoAug-style augmentation regressed accuracy; gradient
+    clipping was inert across its whole range; simply scaling parameters saturates.
+  - Muon is available as an optimiser and has helped some non-standard blocks.
+
+WHAT WE WANT YOU TO SPAN. Propose architectures that differ in MECHANISM, not in width or
+depth of the same idea: different ways of modelling motif detection, of combining motifs at
+range, of handling strand symmetry, of mixing positions, and of aggregating to a scalar. Two
+proposals that share a mechanism and differ in hyperparameters count as one proposal to us.
+
+WHAT THE MODEL IS SCORED ON. Held-out genomic sequences, high-activity designed sequences,
+and uniformly random sequences -- three very different distributions, and architectures that
+win on one often lose on another. Increasingly we also score the DIFFERENCE in activity
+between two cell types, which rewards representations that keep cell-type-distinguishing
+signal rather than collapsing to one activity scale.
+"""
+
+
 def build_arch_prompt(
     n: int,
     history: list[dict],
@@ -69,13 +110,14 @@ def build_arch_prompt(
     max_params: int = 60_000_000,
     max_fwd_ms: float = 400.0,
     note: str | None = None,
+    context: bool | None = None,
 ) -> tuple[str, str]:
     """-> (system, user). `history` entries: {idea, layers, n_params, score, ok, reason}."""
     sys_p = SYSTEM.format(n=n)
-    parts = [
-        TASK.format(D=D),
-        CONTRACT.format(seq_len=seq_len, max_params=max_params, max_fwd_ms=max_fwd_ms),
-    ]
+    parts = [TASK.format(D=D)]
+    if context if context is not None else os.environ.get("AL_ARCH_CONTEXT") == "1":
+        parts.append(PROJECT_CONTEXT)
+    parts.append(CONTRACT.format(seq_len=seq_len, max_params=max_params, max_fwd_ms=max_fwd_ms))
 
     tried = [h for h in history if h.get("ok")]
     failed = [h for h in history if not h.get("ok")]

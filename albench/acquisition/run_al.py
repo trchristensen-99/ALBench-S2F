@@ -45,6 +45,7 @@ METHODS = (
     # reachable from the AL loop, so no arm had ever run them end to end.
     "activity_normalized",
     "diversity_kmeans",
+    "unc_then_diverse",
     "expected_activity",
     # Added 2026-11-25. Coverage as a CONSTRAINT rather than a side effect of a ranking:
     # `coverage_random` is a pure prior over the predicted-activity range with no model
@@ -55,7 +56,7 @@ METHODS = (
 )
 
 
-def build_acq(method: str, seed: int):
+def build_acq(method: str, seed: int, oversample: float = 4.0):
     """The method, and for BADGE the two controls that let a gain be attributed."""
     from albench.acquisition.badge import (
         BADGEAcquisition,
@@ -96,6 +97,12 @@ def build_acq(method: str, seed: int):
         from albench.acquisition.diversity import DiversityAcquisition
 
         return DiversityAcquisition(seed=seed)
+    if method == "unc_then_diverse":
+        # Uncertainty picks what is worth labelling, farthest-point picks which of those,
+        # both in whatever --embed-layer the caller chose. --oversample is the mixing knob.
+        from albench.acquisition.hybrid import UncertaintyThenDiversityAcquisition
+
+        return UncertaintyThenDiversityAcquisition(oversample=oversample, seed=seed)
     if method == "expected_activity":
         from albench.acquisition.ensemble_acq import ExpectedActivityAcquisition
 
@@ -130,6 +137,12 @@ def main() -> None:
         help="layer the diversity/k-means rules measure distance in (e.g. main.1). The "
         "default penultimate layer is ~1-D along predicted activity, so a distance rule "
         "there re-ranks by activity; see scratchpad/nov25/layer_probe.py",
+    )
+    ap.add_argument(
+        "--oversample",
+        type=float,
+        default=4.0,
+        help="unc_then_diverse: shortlist size as a multiple of the batch (1 = pure uncertainty)",
     )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -200,7 +213,7 @@ def main() -> None:
                 "the bank has one member, so epistemic uncertainty is identically zero "
                 "and every candidate would score the same; train more seeds first"
             )
-        acq = build_acq(a.method, a.seed)
+        acq = build_acq(a.method, a.seed, a.oversample)
         cands = [str(s) for s in seqs[cand_idx]]
         pick_local = np.asarray(acq.select(bank, cands, a.select))
         extra = {"n_informative_": getattr(acq, "n_informative_", None)}
@@ -251,6 +264,9 @@ def main() -> None:
         "label_mean_selected": round(float(np.mean(y[pick])), 4),
         "label_mean_pool": round(float(np.mean(y)), 4),
         "embed_layer": a.embed_layer or "penultimate",
+        # A hybrid quoted without its oversample is not a reproducible rule: at 1 it
+        # is plain uncertainty, at the pool ratio it is plain farthest-point.
+        "oversample": float(a.oversample) if a.method == "unc_then_diverse" else None,
         "bank_head": a.bank_head or "scalar",
         **extra,
     }
