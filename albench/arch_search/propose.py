@@ -214,9 +214,15 @@ def call_model(system: str, user: str, model: str | None = None, max_tokens: int
     from llm_autoresearch import _call_claude_api, _call_claude_cli
 
     mdl = model or os.environ.get("LLM_MODEL", "claude-sonnet-4-5-20250929")
-    use_cli = bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) and not os.environ.get(
-        "LLM_FORCE_API"
-    )
+    # Prefer the CLI whenever it can authenticate itself, not only when a token happens to be
+    # exported. A logged-in CLI stores an access token that expires within hours alongside a
+    # refresh token good for weeks, and it refreshes itself; pasting the access token into a
+    # job environment bakes in the short deadline and the loop dies mid-run some hours later
+    # with an auth error that looks nothing like an expiry.
+    creds = os.path.expanduser("~/.claude/.credentials.json")
+    use_cli = (
+        bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) or os.path.exists(creds)
+    ) and not os.environ.get("LLM_FORCE_API")
     if use_cli:
         return _call_claude_cli(system, user, mdl)
     return _call_claude_api(system, user, mdl, max_tokens, temperature=None)
