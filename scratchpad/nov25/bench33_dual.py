@@ -130,6 +130,21 @@ def main() -> int:
         default=1.0,
         help="weight on the HepG2 term relative to K562 in the loss",
     )
+    ap.add_argument(
+        "--snv-pairs", default="", help="npz with ref/alt sequences and measured deltas"
+    )
+    ap.add_argument(
+        "--snv-weight",
+        type=float,
+        default=0.0,
+        help="weight on the paired-delta auxiliary loss (0 disables it)",
+    )
+    ap.add_argument(
+        "--snv-cell-weight",
+        type=float,
+        default=0.0,
+        help="weight on the BETWEEN-CELL part of the paired delta, inside the aux term",
+    )
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
 
@@ -262,6 +277,28 @@ def main() -> int:
             pct_start=0.3,
             cycle_momentum=False,
         )
+        # Paired variant data for the auxiliary loss. Loaded once, outside the epoch loop.
+        # The pairs must be disjoint from the SNV eval set or the endpoint measures itself;
+        # that exclusion is enforced where the file is BUILT, and the file records it.
+        pair_ref = pair_alt = pair_delta = None
+        if a.snv_pairs and a.snv_weight > 0:
+            pz = np.load(a.snv_pairs, allow_pickle=True)
+            if not bool(pz.get("test_excluded", False)):
+                raise SystemExit(
+                    f"{a.snv_pairs} is not marked test_excluded; training on pairs that are "
+                    "also in the SNV eval set would make that endpoint measure itself"
+                )
+            pair_ref = torch.from_numpy(wide_onehot([str(x) for x in pz["ref"]], fl))
+            pair_alt = torch.from_numpy(wide_onehot([str(x) for x in pz["alt"]], fl))
+            pair_delta = torch.tensor(np.asarray(pz["delta"], np.float32))
+            if pair_delta.ndim == 1:
+                pair_delta = pair_delta[:, None]
+            print(
+                f"  aux paired-delta loss: {len(pair_ref):,} pairs, {pair_delta.shape[1]} cell(s), "
+                f"weight={a.snv_weight} cell_weight={a.snv_cell_weight}",
+                flush=True,
+            )
+
         scaler = torch.amp.GradScaler("cuda")
         best, best_state, best_ep, hist = -2.0, None, -1, []
         for ep in range(epochs):
@@ -294,6 +331,38 @@ def main() -> int:
                     else:
                         tgt, w = yb, torch.tensor([1.0], device=dev)
                     loss = (w * (out - tgt) ** 2).mean()
+                    # AUXILIARY PAIRED-DELTA LOSS.
+                    #
+                    # A student can have excellent per-sequence r and still predict variant
+                    # effects badly, because the effect is a small difference between two
+                    # large predictions and the errors do not cancel. Supervising the
+                    # difference directly is the same move that worked for the cell-type
+                    # delta -- plus_diff lifted r(delta) on all 12 corpora at no per-cell
+                    # cost -- applied to a second kind of difference.
+                    #
+                    # Two terms, both optional:
+                    #   snv       f(alt) - f(ref) against the measured effect, per cell
+                    #   snv_cell  how much that effect DIFFERS between the cells, i.e.
+                    #             (dK) - (dH), which is the variant analogue of the
+                    #             cell-type contrast and is what a ct-specific library
+                    #             actually needs predicted
+                    if pair_ref is not None and a.snv_weight > 0:
+                        pj = torch.randint(0, len(pair_ref), (min(256, len(pair_ref)),))
+                        pr = model(pair_ref[pj].to(dev)).float().reshape(len(pj), -1)
+                        pa_ = model(pair_alt[pj].to(dev)).float().reshape(len(pj), -1)
+                        d_pred = pa_ - pr
+                        d_true = pair_delta[pj].to(dev)
+                        n_cell = min(d_pred.shape[-1], d_true.shape[-1])
+                        laux = ((d_pred[:, :n_cell] - d_true[:, :n_cell]) ** 2).mean()
+                        if n_cell >= 2 and a.snv_cell_weight > 0:
+                            laux = (
+                                laux
+                                + a.snv_cell_weight
+                                * ((d_pred[:, 0] - d_pred[:, 1]) - (d_true[:, 0] - d_true[:, 1]))
+                                .pow(2)
+                                .mean()
+                            )
+                        loss = loss + a.snv_weight * laux
                 opt.zero_grad(set_to_none=True)
                 scaler.scale(loss).backward()
                 scaler.unscale_(opt)

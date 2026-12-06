@@ -43,26 +43,51 @@ class DiversityAcquisition(AcquisitionFunction):
         else:
             first = 0
 
-        selected: list[int] = [first]
-
-        # min_dist[i] = squared distance from point i to nearest selected point
-        min_dist = np.full(n, np.inf, dtype=np.float64)
-        _update_min_sq_dist(min_dist, embeddings, embeddings[first])
-
-        while len(selected) < n_select:
-            min_dist[selected[-1]] = -np.inf  # exclude just-added
-            best = int(np.argmax(min_dist))
-            selected.append(best)
-            _update_min_sq_dist(min_dist, embeddings, embeddings[best])
-
-        return np.asarray(selected, dtype=np.int64)
+        return _farthest_point(np.ascontiguousarray(embeddings), n_select, first)
 
 
-def _update_min_sq_dist(
-    min_dist: np.ndarray,
-    points: np.ndarray,
-    new_centre: np.ndarray,
-) -> None:
-    """Update *min_dist* in-place with squared L2 distances to *new_centre*."""
-    sq_dist = np.sum((points - new_centre) ** 2, axis=1)
-    np.minimum(min_dist, sq_dist, out=min_dist)
+def _farthest_point(x: np.ndarray, k: int, first: int) -> np.ndarray:
+    """Greedy farthest-point, on the GPU when there is one.
+
+    The loop is O(N*k) either way; what decides whether it finishes is the constant.
+    Expanding ``(points - centre) ** 2`` materialises an (N, d) temporary on every one of
+    the k iterations -- at N=700,000 and k=150,000 that is terabytes of memory traffic
+    through one core, and a real run sat at 99.7% CPU and 0% GPU for 47 hours without
+    finishing. Expanding the square instead, |p|^2 - 2 p.c + |c|^2, turns each iteration
+    into one matrix-vector product against a precomputed norm, which BLAS and CUDA both do
+    at streaming speed with no temporary.
+    """
+    n = len(x)
+    try:
+        import torch
+    except ImportError:  # pragma: no cover - torch is present wherever this runs for real
+        torch = None
+
+    if torch is not None and torch.cuda.is_available():
+        dev = torch.device("cuda")
+        t = torch.as_tensor(x, dtype=torch.float32, device=dev)
+        sq = (t * t).sum(1)
+        min_d = torch.full((n,), float("inf"), dtype=torch.float32, device=dev)
+        sel = torch.empty(k, dtype=torch.long, device=dev)
+        # Keep the cursor on the device: reading it back each step would force k host
+        # synchronisations, which at k=150,000 costs more than the arithmetic.
+        cur = torch.as_tensor(first, device=dev)
+        for i in range(k):
+            sel[i] = cur
+            d = sq - 2.0 * (t @ t[cur]) + sq[cur]
+            torch.minimum(min_d, d, out=min_d)
+            min_d[cur] = float("-inf")
+            cur = torch.argmax(min_d)
+        return sel.cpu().numpy().astype(np.int64)
+
+    sq = np.einsum("ij,ij->i", x, x)
+    min_d = np.full(n, np.inf, dtype=x.dtype)
+    sel = np.empty(k, dtype=np.int64)
+    cur = first
+    for i in range(k):
+        sel[i] = cur
+        d = sq - 2.0 * (x @ x[cur]) + sq[cur]
+        np.minimum(min_d, d, out=min_d)
+        min_d[cur] = -np.inf
+        cur = int(np.argmax(min_d))
+    return sel

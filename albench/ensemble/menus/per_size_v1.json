@@ -31,25 +31,33 @@
    "k": 20,
    "seeds": 1,
    "patience": 16,
-   "max_minutes_h100": 15.0
+   "max_minutes_h100": 90.0,
+   "epochs": 800,
+   "max_minutes_why": "a runaway guard, not a budget: it is sized so the tuned-LegNet epoch count finishes inside it. The previous values (15/25/60/120) were the BINDING constraint -- at 100k, 12 of 20 members hit them, which is why every size trained to the same ~60 epochs regardless of dataset size and why the menu lost to LegNet at scale."
   },
   "30000": {
    "k": 20,
    "seeds": 1,
    "patience": 16,
-   "max_minutes_h100": 25.0
+   "max_minutes_h100": 120.0,
+   "epochs": 500,
+   "max_minutes_why": "a runaway guard, not a budget: it is sized so the tuned-LegNet epoch count finishes inside it. The previous values (15/25/60/120) were the BINDING constraint -- at 100k, 12 of 20 members hit them, which is why every size trained to the same ~60 epochs regardless of dataset size and why the menu lost to LegNet at scale."
   },
   "100000": {
    "k": 20,
    "seeds": 1,
    "patience": 16,
-   "max_minutes_h100": 60.0
+   "max_minutes_h100": 360.0,
+   "epochs": 500,
+   "max_minutes_why": "a runaway guard, not a budget: it is sized so the tuned-LegNet epoch count finishes inside it. The previous values (15/25/60/120) were the BINDING constraint -- at 100k, 12 of 20 members hit them, which is why every size trained to the same ~60 epochs regardless of dataset size and why the menu lost to LegNet at scale."
   },
   "300000": {
    "k": 12,
    "seeds": 1,
    "patience": 16,
-   "max_minutes_h100": 120.0
+   "max_minutes_h100": 660.0,
+   "epochs": 300,
+   "max_minutes_why": "a runaway guard, not a budget: it is sized so the tuned-LegNet epoch count finishes inside it. The previous values (15/25/60/120) were the BINDING constraint -- at 100k, 12 of 20 members hit them, which is why every size trained to the same ~60 epochs regardless of dataset size and why the menu lost to LegNet at scale."
   }
  }
 }

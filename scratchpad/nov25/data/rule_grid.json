@@ -1,0 +1,282 @@
+[
+ {
+  "start": "30k",
+  "rule": "activity_normalized",
+  "pilot": "A",
+  "genomic": 0.1787905269932264,
+  "ood": 2.423358155341943,
+  "random_32k": 0.17300200510482205
+ },
+ {
+  "start": "30k",
+  "rule": "activity_normalized",
+  "pilot": "B",
+  "genomic": 0.17864772111638333,
+  "ood": 1.9814410760592653,
+  "random_32k": 0.17905524998310643
+ },
+ {
+  "start": "30k",
+  "rule": "activity_normalized",
+  "pilot": "C",
+  "genomic": 0.18055818492325795,
+  "ood": 1.9946684682359086,
+  "random_32k": 0.17918766495742333
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_epistemic",
+  "pilot": "A",
+  "genomic": 0.17779309274495955,
+  "ood": 2.282464972903817,
+  "random_32k": 0.1693416945073065
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_epistemic",
+  "pilot": "B",
+  "genomic": 0.1739587237485702,
+  "ood": 1.819159319879181,
+  "random_32k": 0.17193237714502305
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_epistemic",
+  "pilot": "C",
+  "genomic": 0.1776706121347348,
+  "ood": 1.8572380620018265,
+  "random_32k": 0.17216722151315758
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_random",
+  "pilot": "A",
+  "genomic": 0.18077423713998683,
+  "ood": 2.1098749425947103,
+  "random_32k": 0.18434387318544312
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_random",
+  "pilot": "B",
+  "genomic": 0.18092517529284152,
+  "ood": 2.0296149202711944,
+  "random_32k": 0.18730008344319282
+ },
+ {
+  "start": "30k",
+  "rule": "coverage_random",
+  "pilot": "C",
+  "genomic": 0.18331624594651044,
+  "ood": 2.529905198914908,
+  "random_32k": 0.1848487436674517
+ },
+ {
+  "start": "30k",
+  "rule": "diversity_kmeans",
+  "pilot": "A",
+  "genomic": 0.18040682858092089,
+  "ood": 2.114888694974177,
+  "random_32k": 0.16832701171868994
+ },
+ {
+  "start": "30k",
+  "rule": "diversity_kmeans",
+  "pilot": "B",
+  "genomic": 0.17904003330925355,
+  "ood": 1.962977279387853,
+  "random_32k": 0.16385697745189465
+ },
+ {
+  "start": "30k",
+  "rule": "diversity_kmeans",
+  "pilot": "C",
+  "genomic": 0.17894724098211198,
+  "ood": 1.9482861030898662,
+  "random_32k": 0.16371549314994263
+ },
+ {
+  "start": "30k",
+  "rule": "epistemic",
+  "pilot": "A",
+  "genomic": 0.16444695518564906,
+  "ood": 1.7751317919294511,
+  "random_32k": 0.14907339179759205
+ },
+ {
+  "start": "30k",
+  "rule": "epistemic",
+  "pilot": "B",
+  "genomic": 0.16123584462896737,
+  "ood": 1.3266201573210123,
+  "random_32k": 0.1463477267662921
+ },
+ {
+  "start": "30k",
+  "rule": "epistemic",
+  "pilot": "C",
+  "genomic": 0.1641408015517587,
+  "ood": 1.3961510398708588,
+  "random_32k": 0.14610651835971794
+ },
+ {
+  "start": "30k",
+  "rule": "random",
+  "pilot": "A",
+  "genomic": 0.17910423887832752,
+  "ood": 2.002725630161117,
+  "random_32k": 0.18859379175825264
+ },
+ {
+  "start": "30k",
+  "rule": "random",
+  "pilot": "B",
+  "genomic": 0.18052157153603304,
+  "ood": 1.910575790764105,
+  "random_32k": 0.1867900897113742
+ },
+ {
+  "start": "30k",
+  "rule": "random",
+  "pilot": "C",
+  "genomic": 0.1793873825839086,
+  "ood": 2.0439298708238556,
+  "random_32k": 0.18902992396447094
+ },
+ {
+  "start": "300k",
+  "rule": "coverage_epistemic",
+  "pilot": "A",
+  "genomic": 0.08163362626818768,
+  "ood": 0.6441741906741819,
+  "random_32k": 0.06119720220523591
+ },
+ {
+  "start": "300k",
+  "rule": "coverage_epistemic",
+  "pilot": "B",
+  "genomic": 0.08149880337315467,
+  "ood": 0.6784617814645926,
+  "random_32k": 0.06327559105615954
+ },
+ {
+  "start": "300k",
+  "rule": "coverage_epistemic",
+  "pilot": "C",
+  "genomic": 0.08041068432348614,
+  "ood": 0.6783952336675332,
+  "random_32k": 0.060746340960645705
+ },
+ {
+  "start": "300k",
+  "rule": "epistemic",
+  "pilot": "A",
+  "genomic": 0.07488484652699814,
+  "ood": 0.5847181155803151,
+  "random_32k": 0.053715835505697786
+ },
+ {
+  "start": "300k",
+  "rule": "epistemic",
+  "pilot": "B",
+  "genomic": 0.07450240800783901,
+  "ood": 0.541316682543936,
+  "random_32k": 0.05449355893119316
+ },
+ {
+  "start": "300k",
+  "rule": "epistemic",
+  "pilot": "C",
+  "genomic": 0.07489709350077471,
+  "ood": 0.5620869982790581,
+  "random_32k": 0.05456513513512421
+ },
+ {
+  "start": "300k",
+  "rule": "random",
+  "pilot": "A",
+  "genomic": 0.08316546786960238,
+  "ood": 0.7976565108636959,
+  "random_32k": 0.06727754809931917
+ },
+ {
+  "start": "300k",
+  "rule": "random",
+  "pilot": "B",
+  "genomic": 0.08427651271503736,
+  "ood": 0.7158204667800835,
+  "random_32k": 0.06858677615751242
+ },
+ {
+  "start": "300k",
+  "rule": "random",
+  "pilot": "C",
+  "genomic": 0.0840148983700657,
+  "ood": 0.7206724175633353,
+  "random_32k": 0.06869470210605397
+ },
+ {
+  "start": "300k",
+  "rule": "random (indep. draws)",
+  "pilot": "500",
+  "genomic": 0.08444953168414254,
+  "ood": 0.7381608636021555,
+  "random_32k": 0.06733014893366691
+ },
+ {
+  "start": "300k",
+  "rule": "random (indep. draws)",
+  "pilot": "501",
+  "genomic": 0.08216870865227312,
+  "ood": 0.7237648139196109,
+  "random_32k": 0.06710061872334518
+ },
+ {
+  "start": "300k",
+  "rule": "random (indep. draws)",
+  "pilot": "502",
+  "genomic": 0.0844720302669624,
+  "ood": 0.7614869775072209,
+  "random_32k": 0.06910649681526496
+ },
+ {
+  "start": "30k",
+  "rule": "random (indep. draws)",
+  "pilot": "500",
+  "genomic": 0.18369487681891938,
+  "ood": 1.9264874042215936,
+  "random_32k": 0.18510659856222045
+ },
+ {
+  "start": "30k",
+  "rule": "random (indep. draws)",
+  "pilot": "501",
+  "genomic": 0.18375280899006086,
+  "ood": 2.2900035022848453,
+  "random_32k": 0.18782608677243878
+ },
+ {
+  "start": "30k",
+  "rule": "random (indep. draws)",
+  "pilot": "502",
+  "genomic": 0.17958652763391317,
+  "ood": 2.0206442473100226,
+  "random_32k": 0.18449849016427278
+ },
+ {
+  "start": "30k",
+  "rule": "random (indep. draws)",
+  "pilot": "503",
+  "genomic": 0.18268950479339682,
+  "ood": 2.367241087524216,
+  "random_32k": 0.18788572679079862
+ },
+ {
+  "start": "30k",
+  "rule": "random (indep. draws)",
+  "pilot": "504",
+  "genomic": 0.18370420625202669,
+  "ood": 1.9755984660478378,
+  "random_32k": 0.18804876762016887
+ }
+]

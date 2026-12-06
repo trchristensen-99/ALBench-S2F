@@ -1,0 +1,644 @@
+{
+ "rows": [
+  {
+   "endpoint": "genomic:ct_shared_inactive|delta",
+   "n_rows": 24188,
+   "n_corpora": 9,
+   "between_sd": 0.018846314597140586,
+   "replicate_sd": 0.003846838223758358,
+   "discrimination": 4.89917004586893,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.7224780854291245,
+    "genomic_d30000_plus_diff_w1.0": 0.7247966244771509,
+    "genomic_d30000_plus_diff_w2.0": 0.7202877586599706,
+    "genomic_d30000_shared_w0.5": 0.6787947800352381,
+    "genomic_d30000_shared_w1.0": 0.6881915283061164,
+    "genomic_d30000_shared_w2.0": 0.6944264943849513,
+    "genomic_d30000_split_w0.5": 0.6769992131813444,
+    "genomic_d30000_split_w1.0": 0.6891036781511852,
+    "genomic_d30000_split_w2.0": 0.6922826826711876
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q2|delta",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.020825968050096625,
+   "replicate_sd": 0.005233982685850352,
+   "discrimination": 3.9789906272326694,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.40231116204556994,
+    "genomic_d30000_plus_diff_w1.0": 0.4053718212641713,
+    "genomic_d30000_plus_diff_w2.0": 0.408361950484371,
+    "genomic_d30000_shared_w0.5": 0.3560895652710521,
+    "genomic_d30000_shared_w1.0": 0.36822458426999516,
+    "genomic_d30000_shared_w2.0": 0.3815321531644831,
+    "genomic_d30000_split_w0.5": 0.3558983127084397,
+    "genomic_d30000_split_w1.0": 0.36745784507345514,
+    "genomic_d30000_split_w2.0": 0.37138632627163987
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q4|delta",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.019928001927456605,
+   "replicate_sd": 0.005049400942376125,
+   "discrimination": 3.9466071628843507,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.7164354587068814,
+    "genomic_d30000_plus_diff_w1.0": 0.7128746029684331,
+    "genomic_d30000_plus_diff_w2.0": 0.7087656959638932,
+    "genomic_d30000_shared_w0.5": 0.6718857320584882,
+    "genomic_d30000_shared_w1.0": 0.6717282474060798,
+    "genomic_d30000_shared_w2.0": 0.6754386328813071,
+    "genomic_d30000_split_w0.5": 0.6663375407720293,
+    "genomic_d30000_split_w1.0": 0.6769598860452407,
+    "genomic_d30000_split_w2.0": 0.6803057346975229
+   }
+  },
+  {
+   "endpoint": "genomic:ct_shared_inactive|hepg2",
+   "n_rows": 24188,
+   "n_corpora": 9,
+   "between_sd": 0.010597950275260152,
+   "replicate_sd": 0.0029419044851046244,
+   "discrimination": 3.6024114069370445,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.7648673413101283,
+    "genomic_d30000_plus_diff_w1.0": 0.7738015293727413,
+    "genomic_d30000_plus_diff_w2.0": 0.7790610344303844,
+    "genomic_d30000_shared_w0.5": 0.7493686271579705,
+    "genomic_d30000_shared_w1.0": 0.7625654769014639,
+    "genomic_d30000_shared_w2.0": 0.7722181026897376,
+    "genomic_d30000_split_w0.5": 0.7495102373916519,
+    "genomic_d30000_split_w1.0": 0.7644102298601388,
+    "genomic_d30000_split_w2.0": 0.7741319436314226
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q3|delta",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.02234680031993723,
+   "replicate_sd": 0.006568100598507019,
+   "discrimination": 3.4023230894205296,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.5818959521080626,
+    "genomic_d30000_plus_diff_w1.0": 0.5874517118310306,
+    "genomic_d30000_plus_diff_w2.0": 0.5781093091380246,
+    "genomic_d30000_shared_w0.5": 0.5340595299628493,
+    "genomic_d30000_shared_w1.0": 0.5404796086068174,
+    "genomic_d30000_shared_w2.0": 0.5471747299848876,
+    "genomic_d30000_split_w0.5": 0.528374298489957,
+    "genomic_d30000_split_w1.0": 0.5390088231144433,
+    "genomic_d30000_split_w2.0": 0.5510918581955806
+   }
+  },
+  {
+   "endpoint": "genomic:ct_all|delta",
+   "n_rows": 31435,
+   "n_corpora": 9,
+   "between_sd": 0.015998195214678223,
+   "replicate_sd": 0.0047297474083005326,
+   "discrimination": 3.382462916857247,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.7696701530537252,
+    "genomic_d30000_plus_diff_w1.0": 0.7677412428501632,
+    "genomic_d30000_plus_diff_w2.0": 0.7657630722961232,
+    "genomic_d30000_shared_w0.5": 0.7297002865613784,
+    "genomic_d30000_shared_w1.0": 0.7377119437696367,
+    "genomic_d30000_shared_w2.0": 0.7412423501999319,
+    "genomic_d30000_split_w0.5": 0.7304217170596928,
+    "genomic_d30000_split_w1.0": 0.7407648268751877,
+    "genomic_d30000_split_w2.0": 0.7425644297474455
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q5|delta",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.014178358889222796,
+   "replicate_sd": 0.004550737050211531,
+   "discrimination": 3.115618136750781,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8432412626417977,
+    "genomic_d30000_plus_diff_w1.0": 0.8404202879045597,
+    "genomic_d30000_plus_diff_w2.0": 0.8391800624841891,
+    "genomic_d30000_shared_w0.5": 0.8073662224925687,
+    "genomic_d30000_shared_w1.0": 0.8138436537253622,
+    "genomic_d30000_shared_w2.0": 0.814993657111346,
+    "genomic_d30000_split_w0.5": 0.8092854656965152,
+    "genomic_d30000_split_w1.0": 0.8179091449186523,
+    "genomic_d30000_split_w2.0": 0.8177174238438808
+   }
+  },
+  {
+   "endpoint": "genomic:ct_all|hepg2",
+   "n_rows": 31435,
+   "n_corpora": 9,
+   "between_sd": 0.005281312301163607,
+   "replicate_sd": 0.0018038616318347739,
+   "discrimination": 2.927781271001252,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8924197556023722,
+    "genomic_d30000_plus_diff_w1.0": 0.8960939939629341,
+    "genomic_d30000_plus_diff_w2.0": 0.8976167611700876,
+    "genomic_d30000_shared_w0.5": 0.8827545684281098,
+    "genomic_d30000_shared_w1.0": 0.889651161802052,
+    "genomic_d30000_shared_w2.0": 0.8939729801041413,
+    "genomic_d30000_split_w0.5": 0.8832038180752139,
+    "genomic_d30000_split_w1.0": 0.8911108991835853,
+    "genomic_d30000_split_w2.0": 0.8945466322702179
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q5|hepg2",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.008364537484213052,
+   "replicate_sd": 0.0031540785003380226,
+   "discrimination": 2.6519750485971176,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8690111102302994,
+    "genomic_d30000_plus_diff_w1.0": 0.8729983206638209,
+    "genomic_d30000_plus_diff_w2.0": 0.8747535443406754,
+    "genomic_d30000_shared_w0.5": 0.8517120075569893,
+    "genomic_d30000_shared_w1.0": 0.8617751533382564,
+    "genomic_d30000_shared_w2.0": 0.8694739175310243,
+    "genomic_d30000_split_w0.5": 0.8523025240542959,
+    "genomic_d30000_split_w1.0": 0.8651037820052654,
+    "genomic_d30000_split_w2.0": 0.8690575792324999
+   }
+  },
+  {
+   "endpoint": "genomic:ct_differential|delta",
+   "n_rows": 2048,
+   "n_corpora": 9,
+   "between_sd": 0.014321335032387387,
+   "replicate_sd": 0.005421801754780642,
+   "discrimination": 2.641434652190968,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8621527921456466,
+    "genomic_d30000_plus_diff_w1.0": 0.8603519090861412,
+    "genomic_d30000_plus_diff_w2.0": 0.858190966483933,
+    "genomic_d30000_shared_w0.5": 0.8258678111750238,
+    "genomic_d30000_shared_w1.0": 0.8334296589299838,
+    "genomic_d30000_shared_w2.0": 0.8335352602334458,
+    "genomic_d30000_split_w0.5": 0.8278161213168609,
+    "genomic_d30000_split_w1.0": 0.837231803986013,
+    "genomic_d30000_split_w2.0": 0.8394579449414258
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q4|hepg2",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.00467324984356054,
+   "replicate_sd": 0.0019221222782185969,
+   "discrimination": 2.4312968516715077,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8948602918969261,
+    "genomic_d30000_plus_diff_w1.0": 0.8990444009036942,
+    "genomic_d30000_plus_diff_w2.0": 0.8993400746685651,
+    "genomic_d30000_shared_w0.5": 0.887369378810743,
+    "genomic_d30000_shared_w1.0": 0.8936009349959196,
+    "genomic_d30000_shared_w2.0": 0.8979374299301847,
+    "genomic_d30000_split_w0.5": 0.8867007584017003,
+    "genomic_d30000_split_w1.0": 0.8924877069347493,
+    "genomic_d30000_split_w2.0": 0.896258828196359
+   }
+  },
+  {
+   "endpoint": "genomic:ct_differential|hepg2",
+   "n_rows": 2048,
+   "n_corpora": 9,
+   "between_sd": 0.013646596124712576,
+   "replicate_sd": 0.005659727924517958,
+   "discrimination": 2.411175290882002,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8231333573669358,
+    "genomic_d30000_plus_diff_w1.0": 0.8280572431846696,
+    "genomic_d30000_plus_diff_w2.0": 0.8321193145525614,
+    "genomic_d30000_shared_w0.5": 0.793229241761451,
+    "genomic_d30000_shared_w1.0": 0.8110893160242622,
+    "genomic_d30000_shared_w2.0": 0.8198926398261719,
+    "genomic_d30000_split_w0.5": 0.7949024049027402,
+    "genomic_d30000_split_w1.0": 0.817252854682124,
+    "genomic_d30000_split_w2.0": 0.8214935726203305
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q1|hepg2",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.004708360837842078,
+   "replicate_sd": 0.0024600995130200313,
+   "discrimination": 1.9138903987107696,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8621842700058845,
+    "genomic_d30000_plus_diff_w1.0": 0.8685167647149247,
+    "genomic_d30000_plus_diff_w2.0": 0.8703735077840706,
+    "genomic_d30000_shared_w0.5": 0.8587907346075907,
+    "genomic_d30000_shared_w1.0": 0.8637704154094868,
+    "genomic_d30000_shared_w2.0": 0.8692709026454238,
+    "genomic_d30000_split_w0.5": 0.8598947619467818,
+    "genomic_d30000_split_w1.0": 0.8682543620664133,
+    "genomic_d30000_split_w2.0": 0.8712577952378527
+   }
+  },
+  {
+   "endpoint": "genomic:ct_shared_active|delta",
+   "n_rows": 3209,
+   "n_corpora": 9,
+   "between_sd": 0.014764737746018561,
+   "replicate_sd": 0.008202599609257916,
+   "discrimination": 1.8000071257110057,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.5864653686020954,
+    "genomic_d30000_plus_diff_w1.0": 0.5795077496641355,
+    "genomic_d30000_plus_diff_w2.0": 0.581225907536162,
+    "genomic_d30000_shared_w0.5": 0.5482128571925392,
+    "genomic_d30000_shared_w1.0": 0.5552011377482674,
+    "genomic_d30000_shared_w2.0": 0.5592123106015411,
+    "genomic_d30000_split_w0.5": 0.5518483930293497,
+    "genomic_d30000_split_w1.0": 0.5552749567751212,
+    "genomic_d30000_split_w2.0": 0.5524435048338697
+   }
+  },
+  {
+   "endpoint": "genomic:ct_hepg2_up|hepg2",
+   "n_rows": 784,
+   "n_corpora": 9,
+   "between_sd": 0.02343674951379881,
+   "replicate_sd": 0.013199167772991374,
+   "discrimination": 1.775623275412557,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.6791926268866951,
+    "genomic_d30000_plus_diff_w1.0": 0.6718868491513205,
+    "genomic_d30000_plus_diff_w2.0": 0.6808243737069791,
+    "genomic_d30000_shared_w0.5": 0.6210166784105744,
+    "genomic_d30000_shared_w1.0": 0.6464754485885612,
+    "genomic_d30000_shared_w2.0": 0.6605714233278416,
+    "genomic_d30000_split_w0.5": 0.6154391057416135,
+    "genomic_d30000_split_w1.0": 0.6501263633593185,
+    "genomic_d30000_split_w2.0": 0.659526630911123
+   }
+  },
+  {
+   "endpoint": "genomic:ct_shared_inactive|k562",
+   "n_rows": 24188,
+   "n_corpora": 9,
+   "between_sd": 0.003965643704114823,
+   "replicate_sd": 0.0022874962434680135,
+   "discrimination": 1.7336175809856693,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.753161995402195,
+    "genomic_d30000_plus_diff_w1.0": 0.7569360133001023,
+    "genomic_d30000_plus_diff_w2.0": 0.7539426596393498,
+    "genomic_d30000_shared_w0.5": 0.7517428717933511,
+    "genomic_d30000_shared_w1.0": 0.7508965198835954,
+    "genomic_d30000_shared_w2.0": 0.7447172672171086,
+    "genomic_d30000_split_w0.5": 0.7510104743777073,
+    "genomic_d30000_split_w1.0": 0.7521964205908485,
+    "genomic_d30000_split_w2.0": 0.7450152919427547
+   }
+  },
+  {
+   "endpoint": "genomic:ct_hepg2_up|delta",
+   "n_rows": 784,
+   "n_corpora": 9,
+   "between_sd": 0.06294201284807538,
+   "replicate_sd": 0.03968740686891997,
+   "discrimination": 1.5859442028037,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.44740249370315727,
+    "genomic_d30000_plus_diff_w1.0": 0.44389970888663316,
+    "genomic_d30000_plus_diff_w2.0": 0.4456377715347797,
+    "genomic_d30000_shared_w0.5": 0.28073782738691233,
+    "genomic_d30000_shared_w1.0": 0.36943294224956763,
+    "genomic_d30000_shared_w2.0": 0.4038231197441664,
+    "genomic_d30000_split_w0.5": 0.29041318978024944,
+    "genomic_d30000_split_w1.0": 0.39017504057615277,
+    "genomic_d30000_split_w2.0": 0.3997325077202108
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q3|hepg2",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.004589307794355492,
+   "replicate_sd": 0.0029361842413906576,
+   "discrimination": 1.5630176504802265,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8805053200589098,
+    "genomic_d30000_plus_diff_w1.0": 0.8830825949687359,
+    "genomic_d30000_plus_diff_w2.0": 0.8867555875885769,
+    "genomic_d30000_shared_w0.5": 0.8725516325233337,
+    "genomic_d30000_shared_w1.0": 0.8822173288942189,
+    "genomic_d30000_shared_w2.0": 0.8833964825277897,
+    "genomic_d30000_split_w0.5": 0.8753800509788707,
+    "genomic_d30000_split_w1.0": 0.8824873586020603,
+    "genomic_d30000_split_w2.0": 0.8853860154024743
+   }
+  },
+  {
+   "endpoint": "genomic:ct_k562_up|delta",
+   "n_rows": 1264,
+   "n_corpora": 9,
+   "between_sd": 0.01979154046846565,
+   "replicate_sd": 0.013321079330451843,
+   "discrimination": 1.4857309965283674,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.4246114044561958,
+    "genomic_d30000_plus_diff_w1.0": 0.3943756575696318,
+    "genomic_d30000_plus_diff_w2.0": 0.3979878706973852,
+    "genomic_d30000_shared_w0.5": 0.3940871539714304,
+    "genomic_d30000_shared_w1.0": 0.36916417385917316,
+    "genomic_d30000_shared_w2.0": 0.3675944758992567,
+    "genomic_d30000_split_w0.5": 0.38857407138499783,
+    "genomic_d30000_split_w1.0": 0.3602483018551021,
+    "genomic_d30000_split_w2.0": 0.3775408690339607
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q5|k562",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.002849254258861004,
+   "replicate_sd": 0.0023059613028760745,
+   "discrimination": 1.235603674401351,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.895983515310078,
+    "genomic_d30000_plus_diff_w1.0": 0.8952896882092882,
+    "genomic_d30000_plus_diff_w2.0": 0.894646574112897,
+    "genomic_d30000_shared_w0.5": 0.8914768293268986,
+    "genomic_d30000_shared_w1.0": 0.8895672523451049,
+    "genomic_d30000_shared_w2.0": 0.887729931901359,
+    "genomic_d30000_split_w0.5": 0.8906058583728677,
+    "genomic_d30000_split_w1.0": 0.890613279497069,
+    "genomic_d30000_split_w2.0": 0.8901642645207678
+   }
+  },
+  {
+   "endpoint": "genomic:ct_all|k562",
+   "n_rows": 31435,
+   "n_corpora": 9,
+   "between_sd": 0.001923647017658137,
+   "replicate_sd": 0.0016435347371675465,
+   "discrimination": 1.1704328324531392,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.9049458142765502,
+    "genomic_d30000_plus_diff_w1.0": 0.9053766277150053,
+    "genomic_d30000_plus_diff_w2.0": 0.9045656928224629,
+    "genomic_d30000_shared_w0.5": 0.9020360748303609,
+    "genomic_d30000_shared_w1.0": 0.9019584841293996,
+    "genomic_d30000_shared_w2.0": 0.8995264747245638,
+    "genomic_d30000_split_w0.5": 0.9018313795206278,
+    "genomic_d30000_split_w1.0": 0.9023482077187662,
+    "genomic_d30000_split_w2.0": 0.9012878128571415
+   }
+  },
+  {
+   "endpoint": "genomic:ct_k562_up|hepg2",
+   "n_rows": 1264,
+   "n_corpora": 9,
+   "between_sd": 0.003766564366958676,
+   "replicate_sd": 0.003313458128600193,
+   "discrimination": 1.1367472352970107,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.9049728359158857,
+    "genomic_d30000_plus_diff_w1.0": 0.9116583367783114,
+    "genomic_d30000_plus_diff_w2.0": 0.9120301916932818,
+    "genomic_d30000_shared_w0.5": 0.9035158094409353,
+    "genomic_d30000_shared_w1.0": 0.9078476765776919,
+    "genomic_d30000_shared_w2.0": 0.9090227581741086,
+    "genomic_d30000_split_w0.5": 0.9016819457130868,
+    "genomic_d30000_split_w1.0": 0.9078735147838088,
+    "genomic_d30000_split_w2.0": 0.9117288876955977
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q1|delta",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.0076063788387952126,
+   "replicate_sd": 0.006940212418346053,
+   "discrimination": 1.0959864598219193,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.14558925045501783,
+    "genomic_d30000_plus_diff_w1.0": 0.14794891574584362,
+    "genomic_d30000_plus_diff_w2.0": 0.1407561675750289,
+    "genomic_d30000_shared_w0.5": 0.12984188874214228,
+    "genomic_d30000_shared_w1.0": 0.1299383080909343,
+    "genomic_d30000_shared_w2.0": 0.14230646795284044,
+    "genomic_d30000_split_w0.5": 0.12648788964265648,
+    "genomic_d30000_split_w1.0": 0.13663635375810612,
+    "genomic_d30000_split_w2.0": 0.13310010649835455
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q2|hepg2",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.003464463671487348,
+   "replicate_sd": 0.0033743204432395376,
+   "discrimination": 1.0267144836313375,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8862000976532484,
+    "genomic_d30000_plus_diff_w1.0": 0.8913387494136966,
+    "genomic_d30000_plus_diff_w2.0": 0.8922984557491159,
+    "genomic_d30000_shared_w0.5": 0.8837975379271716,
+    "genomic_d30000_shared_w1.0": 0.8870022624122562,
+    "genomic_d30000_shared_w2.0": 0.8864817941413016,
+    "genomic_d30000_split_w0.5": 0.8824140994062252,
+    "genomic_d30000_split_w1.0": 0.8854895724982349,
+    "genomic_d30000_split_w2.0": 0.8909534463049651
+   }
+  },
+  {
+   "endpoint": "genomic:ct_shared_active|hepg2",
+   "n_rows": 3209,
+   "n_corpora": 9,
+   "between_sd": 0.005012971634636236,
+   "replicate_sd": 0.005226638500446227,
+   "discrimination": 0.9591196395557586,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8184763627890956,
+    "genomic_d30000_plus_diff_w1.0": 0.8218305625274835,
+    "genomic_d30000_plus_diff_w2.0": 0.8238560110776207,
+    "genomic_d30000_shared_w0.5": 0.813657111566509,
+    "genomic_d30000_shared_w1.0": 0.8195815748705532,
+    "genomic_d30000_shared_w2.0": 0.8244327113951347,
+    "genomic_d30000_split_w0.5": 0.809304311435573,
+    "genomic_d30000_split_w1.0": 0.8194815335557512,
+    "genomic_d30000_split_w2.0": 0.8231713953413102
+   }
+  },
+  {
+   "endpoint": "genomic:ct_differential|k562",
+   "n_rows": 2048,
+   "n_corpora": 9,
+   "between_sd": 0.004692945258742956,
+   "replicate_sd": 0.005036333827546895,
+   "discrimination": 0.9318177506570892,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8542348239549288,
+    "genomic_d30000_plus_diff_w1.0": 0.8537856048849264,
+    "genomic_d30000_plus_diff_w2.0": 0.8540362475290669,
+    "genomic_d30000_shared_w0.5": 0.8451702212986656,
+    "genomic_d30000_shared_w1.0": 0.8464383021353598,
+    "genomic_d30000_shared_w2.0": 0.8414855571441473,
+    "genomic_d30000_split_w0.5": 0.8456165969327151,
+    "genomic_d30000_split_w1.0": 0.8459028994594314,
+    "genomic_d30000_split_w2.0": 0.8507838081859811
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q4|k562",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.0021492540371750093,
+   "replicate_sd": 0.002307485899254201,
+   "discrimination": 0.9314267263213468,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.9002910750594889,
+    "genomic_d30000_plus_diff_w1.0": 0.9005469278673123,
+    "genomic_d30000_plus_diff_w2.0": 0.9001595188312504,
+    "genomic_d30000_shared_w0.5": 0.8973953078255632,
+    "genomic_d30000_shared_w1.0": 0.8983772139388799,
+    "genomic_d30000_shared_w2.0": 0.8958665736948572,
+    "genomic_d30000_split_w0.5": 0.8966374861006935,
+    "genomic_d30000_split_w1.0": 0.8972398605992029,
+    "genomic_d30000_split_w2.0": 0.8943667581181316
+   }
+  },
+  {
+   "endpoint": "genomic:ct_hepg2_up|k562",
+   "n_rows": 784,
+   "n_corpora": 9,
+   "between_sd": 0.007586891704588601,
+   "replicate_sd": 0.008234837337950886,
+   "discrimination": 0.9213165231113701,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.792148137930582,
+    "genomic_d30000_plus_diff_w1.0": 0.7912773747793295,
+    "genomic_d30000_plus_diff_w2.0": 0.7961245979536707,
+    "genomic_d30000_shared_w0.5": 0.7735190972663064,
+    "genomic_d30000_shared_w1.0": 0.7818447393605176,
+    "genomic_d30000_shared_w2.0": 0.7775517269099339,
+    "genomic_d30000_split_w0.5": 0.7796916038954009,
+    "genomic_d30000_split_w1.0": 0.7845387006793868,
+    "genomic_d30000_split_w2.0": 0.7796167489619753
+   }
+  },
+  {
+   "endpoint": "genomic:ct_k562_up|k562",
+   "n_rows": 1264,
+   "n_corpora": 9,
+   "between_sd": 0.005164482772954773,
+   "replicate_sd": 0.005933875572289234,
+   "discrimination": 0.8703389058362684,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8368628211785075,
+    "genomic_d30000_plus_diff_w1.0": 0.8348368854053069,
+    "genomic_d30000_plus_diff_w2.0": 0.8316240179655541,
+    "genomic_d30000_shared_w0.5": 0.8304354460157275,
+    "genomic_d30000_shared_w1.0": 0.8289372478281599,
+    "genomic_d30000_shared_w2.0": 0.8221578839941804,
+    "genomic_d30000_split_w0.5": 0.8270605825081606,
+    "genomic_d30000_split_w1.0": 0.8215123123744061,
+    "genomic_d30000_split_w2.0": 0.8307318996545668
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q3|k562",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.0020346288054540105,
+   "replicate_sd": 0.0030955953042271197,
+   "discrimination": 0.6572657616697084,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8788599380709573,
+    "genomic_d30000_plus_diff_w1.0": 0.8806136076382286,
+    "genomic_d30000_plus_diff_w2.0": 0.8783062314210662,
+    "genomic_d30000_shared_w0.5": 0.8762635025221037,
+    "genomic_d30000_shared_w1.0": 0.8787779228580566,
+    "genomic_d30000_shared_w2.0": 0.8741274559155144,
+    "genomic_d30000_split_w0.5": 0.8786795757458407,
+    "genomic_d30000_split_w1.0": 0.8800069944913668,
+    "genomic_d30000_split_w2.0": 0.8764677979550907
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q1|k562",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.0017327949959628677,
+   "replicate_sd": 0.0029267288351821643,
+   "discrimination": 0.5920586065688643,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8739556497541331,
+    "genomic_d30000_plus_diff_w1.0": 0.8762004491742479,
+    "genomic_d30000_plus_diff_w2.0": 0.8772100287610476,
+    "genomic_d30000_shared_w0.5": 0.8719802038567298,
+    "genomic_d30000_shared_w1.0": 0.8741971250566326,
+    "genomic_d30000_shared_w2.0": 0.8724877168560597,
+    "genomic_d30000_split_w0.5": 0.873395434105613,
+    "genomic_d30000_split_w1.0": 0.8757800067938089,
+    "genomic_d30000_split_w2.0": 0.8748964373474127
+   }
+  },
+  {
+   "endpoint": "genomic:ct_absdelta_q2|k562",
+   "n_rows": 6287,
+   "n_corpora": 9,
+   "between_sd": 0.002368325996541256,
+   "replicate_sd": 0.004013530442072267,
+   "discrimination": 0.5900854698185474,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8884013478847939,
+    "genomic_d30000_plus_diff_w1.0": 0.891738923340402,
+    "genomic_d30000_plus_diff_w2.0": 0.888524008503889,
+    "genomic_d30000_shared_w0.5": 0.8888779127886307,
+    "genomic_d30000_shared_w1.0": 0.8900816907600739,
+    "genomic_d30000_shared_w2.0": 0.8829435988127449,
+    "genomic_d30000_split_w0.5": 0.8875623542944795,
+    "genomic_d30000_split_w1.0": 0.8883710205500273,
+    "genomic_d30000_split_w2.0": 0.8877954149937213
+   }
+  },
+  {
+   "endpoint": "genomic:ct_shared_active|k562",
+   "n_rows": 3209,
+   "n_corpora": 9,
+   "between_sd": 0.002006191823643941,
+   "replicate_sd": 0.004690417629927048,
+   "discrimination": 0.42772136341197065,
+   "per_corpus": {
+    "genomic_d30000_plus_diff_w0.5": 0.8369710775732218,
+    "genomic_d30000_plus_diff_w1.0": 0.8364181807400631,
+    "genomic_d30000_plus_diff_w2.0": 0.8360574760701103,
+    "genomic_d30000_shared_w0.5": 0.838219988592737,
+    "genomic_d30000_shared_w1.0": 0.8363637989860416,
+    "genomic_d30000_shared_w2.0": 0.8332015943762663,
+    "genomic_d30000_split_w0.5": 0.8330923699649947,
+    "genomic_d30000_split_w1.0": 0.8354323739122601,
+    "genomic_d30000_split_w2.0": 0.8323591472779078
+   }
+  }
+ ],
+ "sizes": {
+  "genomic:ct_all": 31435,
+  "genomic:ct_differential": 2048,
+  "genomic:ct_k562_up": 1264,
+  "genomic:ct_hepg2_up": 784,
+  "genomic:ct_shared_active": 3209,
+  "genomic:ct_shared_inactive": 24188,
+  "genomic:ct_absdelta_q1": 6287,
+  "genomic:ct_absdelta_q2": 6287,
+  "genomic:ct_absdelta_q3": 6287,
+  "genomic:ct_absdelta_q4": 6287,
+  "genomic:ct_absdelta_q5": 6287
+ }
+}
