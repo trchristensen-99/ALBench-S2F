@@ -213,7 +213,10 @@ def call_model(system: str, user: str, model: str | None = None, max_tokens: int
     )
     from llm_autoresearch import _call_claude_api, _call_claude_cli
 
-    mdl = model or os.environ.get("LLM_MODEL", "claude-sonnet-4-5-20250929")
+    # The CLI rejects "claude-sonnet-4-5" -- the form this produces after the date suffix is
+    # stripped -- so the shipped default silently failed every call with rc=1 and an empty
+    # stderr. Short aliases are what the CLI catalog accepts.
+    mdl = model or os.environ.get("LLM_MODEL", "sonnet")
     # Prefer the CLI whenever it can authenticate itself, not only when a token happens to be
     # exported. A logged-in CLI stores an access token that expires within hours alongside a
     # refresh token good for weeks, and it refreshes itself; pasting the access token into a
