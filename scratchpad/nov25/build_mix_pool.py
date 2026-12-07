@@ -35,6 +35,13 @@ def main() -> int:
     ap.add_argument(
         "--sources", required=True, help="comma-separated reservoir names, equal share each"
     )
+    ap.add_argument(
+        "--weights",
+        default="",
+        help="comma-separated shares matching --sources, normalised; default is equal. "
+        "Which reservoirs are present and in what proportion are different questions, and "
+        "the second one needs this.",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -54,12 +61,26 @@ def main() -> int:
     if unknown:
         raise SystemExit(f"no such reservoir in this pool: {sorted(unknown)}")
 
-    # Equal share, with the remainder spread over the first few sources rather than dropped,
-    # so the pool is exactly --size and a singleton is not quietly one row short.
-    base, rem = divmod(a.size, len(want))
+    if a.weights:
+        w = [float(x) for x in a.weights.split(",")]
+        if len(w) != len(want) or min(w) < 0 or sum(w) <= 0:
+            raise SystemExit(f"--weights needs {len(want)} non-negative numbers, got {a.weights!r}")
+        w = [x / sum(w) for x in w]
+    else:
+        w = [1.0 / len(want)] * len(want)
+
+    # Largest-remainder apportionment, so the pool is exactly --size rather than a few rows
+    # short, and the shortfall never lands silently on one reservoir.
+    raw = [x * a.size for x in w]
+    counts = [int(r) for r in raw]
+    for i in sorted(range(len(want)), key=lambda i: raw[i] - counts[i], reverse=True)[
+        : a.size - sum(counts)
+    ]:
+        counts[i] += 1
+
     take = []
     for i, name in enumerate(want):
-        n_i = base + (1 if i < rem else 0)
+        n_i = counts[i]
         have = cand[pool_src == name]
         if len(have) < n_i:
             raise SystemExit(
@@ -83,6 +104,9 @@ def main() -> int:
         source=src[idx],
         # Stamped so a cached pool can never be mistaken for a different cell of the grid.
         composition=np.array(",".join(want)),
+        # The realised counts, not the requested shares: a cached pool whose provenance is
+        # only "what we asked for" has burnt this codebase before.
+        weights=np.array(",".join(f"{c}" for c in counts)),
         pool_size=np.array(a.size),
         seed_n=np.array(a.seed_n),
         strategy=str(z.get("strategy", "")),
