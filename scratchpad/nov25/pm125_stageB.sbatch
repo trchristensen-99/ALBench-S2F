@@ -31,6 +31,12 @@ MAN="$KOO/bin/stageB_manifest.tsv"
 LINE=$(sed -n "$(( SLURM_ARRAY_TASK_ID + 1 ))p" "$MAN")
 [ -n "$LINE" ] || { echo "pm125: no manifest row $SLURM_ARRAY_TASK_ID"; exit 1; }
 IFS=$'\t' read -r TAG SRC WEIGHTS SZ RULE REP EXTRA <<<"$LINE"
+# The manifest writes "-" for an absent value: tab is IFS whitespace, so a genuinely empty
+# column would collapse and shift every later one left -- which reads as a valid row.
+[ "$WEIGHTS" = "-" ] && WEIGHTS=""
+[ "$EXTRA" = "-" ] && EXTRA=""
+[ -n "$TAG" ] && [ -n "$SRC" ] && [ -n "$SZ" ] && [ -n "$RULE" ] && [ -n "$REP" ] || {
+  echo "pm125: malformed manifest row $SLURM_ARRAY_TASK_ID: $LINE"; exit 1; }
 echo "pm125 cell $SLURM_ARRAY_TASK_ID: tag=$TAG rule=$RULE size=$SZ rep=$REP weights=${WEIGHTS:-equal}"
 
 SEEDN=30000; STEP=30000; N=60000

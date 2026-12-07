@@ -114,10 +114,13 @@ def main() -> int:
         if key in seen:
             raise SystemExit(f"duplicate cell in the manifest: {key}")
         seen.add(key)
+    # "-" rather than an empty field. Tab counts as IFS *whitespace* in the shell, so a run of
+    # tabs collapses to one delimiter and an empty column silently shifts every later column
+    # left -- which is how `rep` came back empty and the builds asked for "big10M_rep.npz".
     cols = ["tag", "sources", "weights", "size", "rule", "rep", "extra"]
     with open(out, "w") as fh:
         for r in rows:
-            fh.write("\t".join(str(r[c]) for c in cols) + "\n")
+            fh.write("\t".join(str(r[c]) or "-" for c in cols) + "\n")
     print(f"{len(rows)} cells -> {out}")
 
     # The distinct pools the cells need. Several rules share one pool -- the whole rule block
@@ -127,7 +130,7 @@ def main() -> int:
     pout = out.replace(".tsv", "_pools.tsv")
     with open(pout, "w") as fh:
         for s, w, sz, rep in pools:
-            fh.write(f"{s}\t{w}\t{sz}\t{rep}\n")
+            fh.write(f"{s}\t{w or '-'}\t{sz}\t{rep}\n")
     print(f"{len(pools)} distinct pools -> {pout}  (array spec: 0-{len(pools) - 1})")
     for blk, n in (
         ("B1 leave-one-out", sum(t["tag"].startswith("lo-") for t in rows)),

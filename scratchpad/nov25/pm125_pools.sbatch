@@ -26,6 +26,13 @@ mkdir -p "$KOO/pools" /tmp/$USER/tmp
 LINE=$(sed -n "$(( SLURM_ARRAY_TASK_ID + 1 ))p" "$KOO/bin/stageB_manifest_pools.tsv")
 [ -n "$LINE" ] || { echo "pm125p: no row $SLURM_ARRAY_TASK_ID"; exit 1; }
 IFS=$'\t' read -r SRC WEIGHTS SZ REP <<<"$LINE"
+# The manifest writes "-" for an absent value: tab is IFS whitespace, so a genuinely empty
+# column would collapse and shift every later one left.
+[ "$WEIGHTS" = "-" ] && WEIGHTS=""
+[ -n "$REP" ] && [ -n "$SZ" ] && [ -n "$SRC" ] || {
+  echo "pm125p: malformed manifest row $SLURM_ARRAY_TASK_ID: $LINE"; exit 1; }
+[ -f "$KOO/pools/big10M_rep${REP}.npz" ] || {
+  echo "pm125p: no pool big10M_rep${REP}.npz for replicate '${REP}'"; exit 1; }
 
 WKEY=$(echo "${WEIGHTS:-equal}" | tr ',' '-')
 POOL="$KOO/pools/pm125_$(echo "$SRC" | md5sum | cut -c1-8)_${WKEY}_${SZ}_rep${REP}.npz"
