@@ -1411,6 +1411,8 @@ def _train_ag_s1_student(
     seed: int,
     pre_encoded_embs: np.ndarray | None = None,
     multitask_labels: dict[str, np.ndarray] | None = None,
+    epochs: int = 50,
+    patience: int = 5,
 ) -> SequenceModel:
     """Train an AG S1 student (frozen encoder, head-only).
 
@@ -1535,10 +1537,12 @@ def _train_ag_s1_student(
     n_train = len(sequences)
     rng_perm = np.random.default_rng(seed)
     best_loss = float("inf")
-    patience, patience_counter = 5, 0
+    patience_counter = 0
+    best_params = None
 
-    for epoch in range(50):
+    for epoch in range(epochs):
         perm = rng_perm.permutation(n_train)
+        epoch_losses = []
         for start in range(0, n_train, batch_size):
             idx = perm[start : start + batch_size]
             emb = jnp.array(train_embs[idx].astype(np.float32))
@@ -1548,17 +1552,26 @@ def _train_ag_s1_student(
             model._params, opt_state, loss = train_step(
                 model._params, opt_state, step_rng, emb, targets, org_idx
             )
+            epoch_losses.append(float(loss))
 
-        # Quick train loss check for early stopping
-        epoch_loss = float(loss)
+        # The MEAN over the epoch, not the last batch. A single batch's loss swings far more
+        # than the epoch-to-epoch improvement being tested, so stopping on it fires on noise;
+        # that is why S1 kept halting around epoch 6 of a nominal 50.
+        epoch_loss = float(np.mean(epoch_losses)) if epoch_losses else float("inf")
         if epoch_loss < best_loss - 1e-5:
             best_loss = epoch_loss
             patience_counter = 0
+            # Keep the weights that earned the best loss. Without this, stopping handed back
+            # whatever params happened to exist when patience ran out -- which is strictly
+            # worse than the epoch it claimed to select.
+            best_params = jax.device_get(model._params)
         else:
             patience_counter += 1
             if patience_counter >= patience:
-                logger.info(f"  AG S1 early stop at epoch {epoch + 1}")
+                logger.info(f"  AG S1 early stop at epoch {epoch + 1} (best {best_loss:.5f})")
                 break
+    if best_params is not None:
+        model._params = jax.device_put(best_params)
 
     # Return a SequenceModel wrapper
     frozen_params = jax.device_get(model._params)
