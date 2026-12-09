@@ -628,8 +628,14 @@ def tuned_epochs(n_train: int) -> int:
     return TUNED_EPOCHS[max(below) if below else min(TUNED_EPOCHS)]
 
 
+_FORCE_EPOCHS_DEFAULT = os.environ.get("AL_MENU_FORCE_EPOCHS", "") not in ("", "0")
+
+
 def _with_default_epochs(
-    cfg: dict[str, Any], n_train: int, default_epochs: int | None = None
+    cfg: dict[str, Any],
+    n_train: int,
+    default_epochs: int | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Give a configuration the tuned-LegNet horizon unless it states one of its own.
 
@@ -644,9 +650,20 @@ def _with_default_epochs(
 
     A configuration that sets its own ``epochs`` -- which is what the architecture search
     does when it has an opinion -- is left exactly as it is.
+
+    WHY THE OVERRIDE EXISTS. For menu v1c that exemption swallows the fix: all 20 entries
+    carry their own epochs (60 x12, 80 x6, 70 x2), so the per-size horizon never reaches any
+    of them. Those values are not architectural opinions either -- they were proposed under
+    the old wall-clock cap, which is the very budget this is trying to undo, so honouring
+    them preserves the 8x gap it was written to close. ``force`` replaces them, which is what
+    a benchmark against tuned LegNet needs; it is off by default because reproducing an
+    existing run must keep that run's epochs.
     """
     if any(k in cfg for k in ("epochs", "n_epochs", "max_epochs")):
-        return cfg
+        if not force:
+            return cfg
+        for k in ("n_epochs", "max_epochs"):
+            cfg.pop(k, None)
     # The per-size table is the source of truth when the caller passes it; TUNED_EPOCHS is
     # the fallback for a direct train_member call that has no menu recipe in hand.
     cfg["epochs"] = int(default_epochs) if default_epochs else tuned_epochs(n_train)
@@ -665,6 +682,7 @@ def train_member(
     patience: int | None = None,
     max_minutes: float | None = None,
     default_epochs: int | None = None,
+    force_epochs: bool = _FORCE_EPOCHS_DEFAULT,
     device: str | None = None,
     max_fwd_ms: float = 1e9,
     flank_ctx: int = FLANK_CTX,
@@ -707,7 +725,9 @@ def train_member(
 
         net = wrap(net, flank_ctx, shift_max)
     cap = max_minutes if max_minutes is not None else _cap_minutes(len(y_train), dev)
-    cfg = _with_default_epochs(dict(entry.train_config), len(y_train), default_epochs)
+    cfg = _with_default_epochs(
+        dict(entry.train_config), len(y_train), default_epochs, force=force_epochs
+    )
     t0 = time.time()
     with _harness_scope(patience, shift_by_wrapper=bool(flank_ctx)):
         model, info, _used = train_one(
