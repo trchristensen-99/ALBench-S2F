@@ -28,3 +28,16 @@ def test_force_clears_the_aliases_that_would_otherwise_win():
 
 def test_force_falls_back_to_the_tuned_table_when_no_default_is_passed():
     assert _with_default_epochs({"epochs": 60}, 10_000, None, force=True)["epochs"] == 800
+
+
+def test_an_explicit_h100_budget_scales_to_the_device_it_runs_on(monkeypatch):
+    """train_menu passes max_minutes_h100 straight through, so it must scale like the default.
+
+    Without this, a V100 gets a fifth of the training it needs and the members truncate --
+    the same silent truncation the per-size horizon exists to remove, arriving through the
+    device instead of through the config.
+    """
+    from albench.ensemble import menu as M
+
+    monkeypatch.setattr(M, "_device_factor", lambda dev: 5.0 if dev == "cuda:v100" else 1.0)
+    assert M._cap_minutes(30_000, "cuda:v100") == 5.0 * M._cap_minutes(30_000, "cuda:h100")

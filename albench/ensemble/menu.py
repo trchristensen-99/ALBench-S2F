@@ -553,18 +553,29 @@ def _harness_scope(patience: int | None, shift_by_wrapper: bool):
         yield
 
 
-def _cap_minutes(size: int, device: str | None) -> float:
+def _device_factor(device: str | None) -> float:
+    """How much longer this device needs than the H100 the budgets are quoted for.
+
+    Every budget in the menu is named ``max_minutes_h100`` and measured on one. A V100 runs
+    this workload at roughly a fifth of that, so handing it the H100 number is handing it a
+    fifth of the training -- the truncation the per-size horizon was written to remove,
+    arriving through the device instead of the config.
+    """
     import torch
 
-    base = MAX_MINUTES_H100[
-        min((s for s in MAX_MINUTES_H100 if s >= size), default=max(MAX_MINUTES_H100))
-    ]
     name = (
         torch.cuda.get_device_name(torch.device(device))
         if (device or "").startswith("cuda") and torch.cuda.is_available()
         else ""
     )
-    return base * (5.0 if "V100" in name else 1.0)
+    return 5.0 if "V100" in name else 1.0
+
+
+def _cap_minutes(size: int, device: str | None) -> float:
+    base = MAX_MINUTES_H100[
+        min((s for s in MAX_MINUTES_H100 if s >= size), default=max(MAX_MINUTES_H100))
+    ]
+    return base * _device_factor(device)
 
 
 def _require_optimizer(entry: MenuEntry) -> None:
@@ -724,7 +735,13 @@ def train_member(
         from albench.arch_search.flank_context import wrap
 
         net = wrap(net, flank_ctx, shift_max)
-    cap = max_minutes if max_minutes is not None else _cap_minutes(len(y_train), dev)
+    # An explicitly passed budget is still quoted in H100 minutes -- train_menu reads it
+    # straight from the recipe's max_minutes_h100 -- so it scales by device as well.
+    cap = (
+        max_minutes * _device_factor(dev)
+        if max_minutes is not None
+        else _cap_minutes(len(y_train), dev)
+    )
     cfg = _with_default_epochs(
         dict(entry.train_config), len(y_train), default_epochs, force=force_epochs
     )
