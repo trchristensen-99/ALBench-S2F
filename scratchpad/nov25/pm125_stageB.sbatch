@@ -27,7 +27,12 @@ export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
 mkdir -p "$KOO/logs" "$KOO/outputs/pm125" /tmp/$USER/mpl /tmp/$USER/tmp
 
-MAN="$KOO/bin/stageB_manifest.tsv"
+# Manifest and output root are overridable so a later stage reuses this runner rather than
+# forking it: the cell body is identical and only the cell list differs.
+MAN="${PM_MANIFEST:-$KOO/bin/stageB_manifest.tsv}"
+OUTROOT="${PM_OUT:-pm125}"
+SEEDBASE="${PM_SEEDBASE:-125}"
+mkdir -p "$KOO/outputs/$OUTROOT"
 LINE=$(sed -n "$(( SLURM_ARRAY_TASK_ID + 1 ))p" "$MAN")
 [ -n "$LINE" ] || { echo "pm125: no manifest row $SLURM_ARRAY_TASK_ID"; exit 1; }
 IFS=$'\t' read -r TAG SRC WEIGHTS SZ RULE REP EXTRA <<<"$LINE"
@@ -54,7 +59,7 @@ if [ ! -f "$POOL" ]; then
     --seed-n "$SEEDN" --size "$SZ" --sources "$SRC" ${WEIGHTS:+--weights "$WEIGHTS"} --out "$POOL"
 fi
 
-SEL="$KOO/pools/sel_pm125_${TAG}.npz"
+SEL="$KOO/pools/sel_${OUTROOT}_${TAG}.npz"
 if [ ! -f "$SEL" ]; then
   # shellcheck disable=SC2086 -- EXTRA is a deliberate word-split of the manifest's flags
   .venv/bin/python -m albench.acquisition.run_al \
@@ -84,7 +89,7 @@ print(f"pm125: {got:,} scored; selected " +
       "  ".join(f"{k}:{100 * v / len(picked):.1f}" for k, v in sorted(c.items())))
 PY
 
-LAB="$KOO/pools/lab_pm125_${TAG}.npz"
+LAB="$KOO/pools/lab_${OUTROOT}_${TAG}.npz"
 if [ ! -f "$LAB" ]; then
   .venv/bin/python scripts/label_pool_multicell.py label \
     --in "$SEL" --outdir "$KOO/pools" --cells k562 --mode ensemble
@@ -107,6 +112,6 @@ fi
 # seed sd is ~8x every other endpoint, so this takes three seeds rather than two.
 .venv/bin/python scripts/program_oct22/bench33_legnet.py \
   --D "$N" --cfg e500_wd2 \
-  --seeds "0=125${SLURM_ARRAY_TASK_ID}01,1=125${SLURM_ARRAY_TASK_ID}02,2=125${SLURM_ARRAY_TASK_ID}03" \
-  --ctx 20 --pool "$LAB" --out-root "$KOO/outputs/pm125/${TAG}"
+  --seeds "0=${SEEDBASE}${SLURM_ARRAY_TASK_ID}01,1=${SEEDBASE}${SLURM_ARRAY_TASK_ID}02,2=${SEEDBASE}${SLURM_ARRAY_TASK_ID}03" \
+  --ctx 20 --pool "$LAB" --out-root "$KOO/outputs/${OUTROOT}/${TAG}"
 echo "pm125 $TAG done"
