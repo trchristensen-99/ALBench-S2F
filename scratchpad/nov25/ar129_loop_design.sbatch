@@ -62,7 +62,16 @@ else
   TAG="shape_r${ROUNDS}x${PER}"
 fi
 
-ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10)
+# A one-cycle schedule only anneals at its END, so validation plateaus in the middle and
+# AL_PATIENCE (default 8) breaks out long before the schedule finishes. Without this, the
+# 800-epoch arm would be truncated -- the exact handicap this arm exists to remove. Set for
+# BOTH arms so the only difference between them is the epoch count.
+export AL_ONECYCLE_FULL=1
+# pa118 hit the per-model wall-clock cap on 4% of its models at 200 bp; the context arm is
+# 240 bp and correspondingly slower, so the cap is raised to keep it from binding on one arm
+# and not the other.
+ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10
+      --model_max_min 30)
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
   # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
@@ -99,6 +108,12 @@ if ctx == 1 and seqs and 240 not in seqs:
     raise SystemExit(f"ar129: context arm trained at {seqs}, not 240 -- --flank_ctx did not bite")
 if ep == 1 and eps and max(eps) < 700:
     raise SystemExit(f"ar129: tuned arm trained to {max(eps)} epochs, not 800 -- the recipe was ignored")
+trunc = [m for m in metas if (m.get("epochs_trained") or 10**9) < 0.9 * (m.get("epochs") or 0)]
+if ep == 1 and len(trunc) > 0.25 * len(metas):
+    raise SystemExit(
+        f"ar129: {len(trunc)}/{len(metas)} models stopped early of their nominal epochs -- "
+        "patience or the time cap is binding, so this arm is not the budget it claims"
+    )
 if ep == 0 and eps and min(eps) > 400:
     raise SystemExit(f"ar129: proposer arm trained to {min(eps)}; it was supposed to choose its own")
 PY
