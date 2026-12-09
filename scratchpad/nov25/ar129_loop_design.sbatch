@@ -1,0 +1,105 @@
+#!/bin/bash
+# ar129: iterate on the AutoResearch LOOP, not on the models it proposes.
+#
+# The loop is supposed to supply the diverse half of the student ensemble, and it has been
+# judged against a tuned LegNet that it loses to. Reading the code, three things made that
+# comparison unfair, and all three were invisible in the output:
+#
+#   1. THE INPUT STANDARD WAS NEVER ON. `--flank_ctx`/`--shift_max` default to -1, so `wide`
+#      is false and `one_hot(seqs, 240)` ZERO-PADS a 200-bp insert to 240. The reference
+#      LegNet sees 20 real plasmid bases per side, worth about +0.07 r. Earlier runs passed
+#      `--seq_len 240` without `--flank_ctx`, which buys the width and none of the context --
+#      so "flanking context did not help" was never a test of flanking context.
+#   2. THE EPOCH BUDGET WAS THE PROPOSER'S. Without AL_RECIPE_MODE the proposer picks, and
+#      defaults to 80, against the tuned LegNet's 800 at 10k. Same shape as the menu bug
+#      found yesterday: a horizon that only applies when nothing else states one.
+#   3. THE FULL-CONTROL NOTE SAID 200. It was a literal while the arrays were 240 wide, so a
+#      model that sized anything off it failed to build and was discarded as a bad proposal
+#      rather than read as a broken prompt. Fixed; both notes now take seq_len.
+#
+# So the 2x2 below is the experiment: input standard on/off crossed with epoch budget
+# tuned/proposer, two replicates, because the loop's single-run sd is about 0.008 and the
+# gaps being chased are of that order.
+#
+# MODEL COUNT IS HELD FIXED at rounds x per_round, not the wall clock. An 800-epoch arm fits
+# fewer models into a fixed hour budget, and best-of-N rises with N, so a wall-clock-matched
+# comparison would quietly be a comparison of N.
+#
+# --full_control is deliberately OFF here: it bypasses sample_train, which is where the tuned
+# recipe is injected, so the epoch axis would be inert in exactly the arms meant to test it.
+#SBATCH --job-name=ar129
+#SBATCH --partition=gpuq
+#SBATCH --account=cshlsbs
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=200G
+#SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/ar129_%A_%a.log
+set -euo pipefail
+REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
+KOO=/grid/koo/home/christen/nov25_extra
+cd "$REPO"
+export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
+export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
+export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
+export LLM_MODEL="${LLM_MODEL:-sonnet}"
+mkdir -p "$KOO/logs" "$KOO/outputs/ar129" /tmp/$USER/mpl /tmp/$USER/tmp
+
+D=10000
+i=$SLURM_ARRAY_TASK_ID
+# 0-7: the 2x2 x 2 replicates.  8-10: rounds-vs-breadth at a fixed model count.
+if [ "$i" -lt 8 ]; then
+  CTX=$(( (i / 2) % 2 ))      # 0 = no context (the status quo), 1 = the student input standard
+  EP=$(( (i / 4) % 2 ))       # 0 = proposer's epochs, 1 = the tuned horizon
+  REP=$(( (i % 2) + 1 ))
+  ROUNDS=3; PER=8
+  TAG="ctx${CTX}_ep${EP}_rep${REP}"
+else
+  CTX=1; EP=1; REP=1
+  case $(( i - 8 )) in
+    0) ROUNDS=2;  PER=12 ;;   # breadth: two wide rounds
+    1) ROUNDS=6;  PER=4  ;;   # iterate: more chances to build on what worked
+    2) ROUNDS=12; PER=2  ;;   # iterate harder
+  esac
+  TAG="shape_r${ROUNDS}x${PER}"
+fi
+
+ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10)
+if [ "$CTX" -eq 1 ]; then
+  # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
+  # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
+  ARGS+=(--flank_ctx 20 --shift_max 10)
+else
+  ARGS+=(--seq_len 200)
+fi
+if [ "$EP" -eq 1 ]; then
+  export AL_RECIPE_MODE=tuned
+  export AL_TUNED_RECIPE="adamw,0.01,0.4,1024,800,onecycle"   # bench33 e800_wd4, the 10k rung
+else
+  unset AL_RECIPE_MODE || true
+fi
+
+OUT="$KOO/outputs/ar129/$TAG"
+echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
+.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out "$OUT"
+
+# Verify the two knobs actually bit, rather than trusting that passing a flag changed
+# anything -- which is precisely the failure this whole arm exists to undo.
+.venv/bin/python - "$OUT" "$CTX" "$EP" <<'PY'
+import glob, json, sys
+from pathlib import Path
+out, ctx, ep = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+metas = [json.load(open(m)) for m in glob.glob(str(out / "*_meta.json"))]
+metas = [m for m in metas if m.get("val_r") is not None or m.get("best_val_mse") is not None]
+if not metas:
+    raise SystemExit("ar129: no trained model metas -- nothing to verify")
+seqs = {m.get("seq_len") for m in metas if m.get("seq_len")}
+eps = [m.get("epochs") or (m.get("train_config") or {}).get("epochs") for m in metas]
+eps = [e for e in eps if e]
+print(f"ar129: {len(metas)} models, seq_len {seqs or 'not recorded'}, epochs {min(eps, default='?')}-{max(eps, default='?')}")
+if ctx == 1 and seqs and 240 not in seqs:
+    raise SystemExit(f"ar129: context arm trained at {seqs}, not 240 -- --flank_ctx did not bite")
+if ep == 1 and eps and max(eps) < 700:
+    raise SystemExit(f"ar129: tuned arm trained to {max(eps)} epochs, not 800 -- the recipe was ignored")
+if ep == 0 and eps and min(eps) > 400:
+    raise SystemExit(f"ar129: proposer arm trained to {min(eps)}; it was supposed to choose its own")
+PY
+echo "ar129 $TAG done"

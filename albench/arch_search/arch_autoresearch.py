@@ -149,7 +149,10 @@ FULL_NOTE = (
     "FULL CONTROL: besides the Net class, you may ALSO write a function "
     "`def train(model, Xtr, ytr, Xva, yva, device, time_budget_s):` that performs the ENTIRE "
     "training yourself (optimizer, schedule, augmentation — anything in torch/numpy) and returns the "
-    "trained model. Xtr/Xva are float32 arrays (N,4,200) one-hot ACGT; ytr/yva are float32 (N,). You "
+    # Templated, not literal. With --flank_ctx the arrays are 200 + 2*F wide, and a note that
+    # says 200 makes every full-control model that sizes anything off this number fail to
+    # build -- which is discarded as a bad proposal rather than read as a broken prompt.
+    "trained model. Xtr/Xva are float32 arrays (N,4,{seq_len}) one-hot ACGT; ytr/yva are float32 (N,). You "
     "MUST return within time_budget_s (~{max_min:.0f} min of GPU wall-clock here) — checkpoint your "
     "best and stop in time. Reverse-complement + random-shift augmentation are good defaults but now "
     "YOURS to include or not. If you omit train(), a default harness (muon/adamw, RC+shift) is used. "
@@ -645,7 +648,7 @@ OPEN_GUIDANCE = (
 def _round_note(args, rd, cap_min, lessons=()):
     """Per-round prompt note. Default (no --guidance) is byte-identical to the old behaviour."""
     base = (FULL_NOTE if args.full_control else TRAIN_NOTE).format(
-        max_min=cap_min, max_params=args.max_params
+        max_min=cap_min, max_params=args.max_params, seq_len=args.seq_len
     )
     if getattr(args, "wide", False):
         base += "\n\n" + (
@@ -1026,7 +1029,7 @@ def main():
                 atomic_write_text=_atomic_write_text,
                 guidance_note=lambda rd: _round_note(args, rd, cap_min),
                 train_note=(FULL_NOTE if args.full_control else TRAIN_NOTE).format(
-                    max_min=cap_min, max_params=args.max_params
+                    max_min=cap_min, max_params=args.max_params, seq_len=args.seq_len
                 ),
             ),
         )
