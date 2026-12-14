@@ -1,0 +1,61 @@
+# Site file for evoloop on the CSHL Elzar cluster.
+#
+# `evoloop site --detect` run on a login node reports `local, gpus: 1`, which is what that node
+# can see rather than what the cluster is. This is the hand-written replacement.
+name: cshl-elzar
+compute:
+  scheduler: slurm
+  # One job per design, submitted as GPUs come free. Small short jobs start sooner here, and
+  # with resume in train_one a job that is preempted continues rather than starting over.
+  allocation: per_design
+  partition: gpuq
+
+  # Ordered by preference, each with the room it has: the loop takes the first with space.
+  # These are three independent counters at this site, not one pool, so a search can hold
+  # slots in all three at once. slow_nice is last because it is preemptible -- which only
+  # became safe once a preempted run could be continued.
+  qos:
+    - {name: fast, max_jobs: 4}
+    - {name: default, max_jobs: 8}
+    - {name: slow_nice}
+
+  gpus_per_job: 1
+  # Deliberately unset. A TYPED --gres carries gres/gpu:h100 in the job's ReqTRES and so
+  # charges both the type counter (20) and the untyped one (40); an untyped request charges
+  # only the untyped counter. --constraint below pins the hardware without touching GRES
+  # accounting, so this is 40 H100s on slow_nice rather than 20.
+  gpu_type: null
+
+  cpus_per_job: 8
+  mem_gb: 200
+  # Four hours fits the tightest tier (fast). Safe only because train_one checkpoints every
+  # epoch: a design needing longer is continued in another job, uncharged.
+  time_limit: "04:00:00"
+
+  extra_sbatch:
+    - "--account=cshlsbs"
+    - "--constraint=h100"
+    # One GPU on this node reports an uncorrected ECC error and fails jobs with
+    # CUDA_ERROR_UNKNOWN; it is still marked healthy by the scheduler.
+    - "--exclude=bamgpu23"
+
+  setup:
+    - "cd /grid/wsbs/home_norepl/christen/ALBench-S2F"
+    - "export PYTHONPATH=$PWD:$PWD/experiments"
+    - "export ALBENCH_REPO=$PWD"
+    - "export ALBENCH_EVAL_MULTICELL=/grid/koo/home/christen/nov25_extra/eval_multicell"
+    - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1"
+    - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp"
+    # The agents shell out to this; it is not on a compute node's PATH.
+    - "export PATH=/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
+    - "export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude"
+
+rules:
+  - "No compute on a login node: every training run goes through Slurm."
+  - "Never `uv pip install` from inside a job; the shared venv is installed from a login node."
+  - "Request GPUs untyped and pin the model with --constraint, so slow_nice allows 40 and not 20."
+  - "bamgpu23 has a GPU with an uncorrected ECC error; keep it excluded until it is drained."
+
+forbid:
+  qos: []
+  partition: []

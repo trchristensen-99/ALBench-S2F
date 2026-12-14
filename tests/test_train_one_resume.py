@@ -121,3 +121,28 @@ def test_the_default_path_is_untouched_and_its_spread_is_small():
     v = [r["best_val_mse"] for r in runs]
     assert all(np.isfinite(x) for x in v)
     assert max(v) - min(v) < 0.02, "run-to-run spread far larger than the measured 9e-4"
+
+
+def test_a_corrupt_checkpoint_leaves_a_clean_run_not_a_half_restored_one(tmp_path):
+    """The fallback must be a real restart.
+
+    An earlier version applied the model, optimizer and scheduler as it parsed, then failed
+    on the generator state. It reset the epoch counter but left a scheduler that had already
+    consumed its steps, so the "fresh" run over-stepped its schedule and died. A partial
+    restore is worse than no restore, so this corrupts a checkpoint on purpose and requires
+    the run to complete anyway.
+    """
+    d = str(tmp_path / "ck")
+    __import__("os").makedirs(d, exist_ok=True)
+    _run(ckpt=d, on_epoch=lambda ep, *_: "pause" if ep == 2 else None)
+
+    ck = __import__("os").path.join(d, "train_one.pt")
+    st = torch.load(ck, map_location="cpu", weights_only=False)
+    st["rng"]["torch"] = "not a tensor at all"  # the exact failure that was mishandled
+    torch.save(st, ck)
+
+    _, info, _ = _run(ckpt=d)
+    assert info.get("paused") is not True
+    assert info["epochs_trained"] == CFG["epochs"], (
+        "a corrupt checkpoint left the run unable to finish its schedule"
+    )

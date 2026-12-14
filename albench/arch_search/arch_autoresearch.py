@@ -414,31 +414,46 @@ def train_one(
     if ckpt_dir:
         _ck = os.path.join(ckpt_dir, "train_one.pt")
         if os.path.exists(_ck):
+            # Parse the whole checkpoint BEFORE touching the model, optimizer or scheduler.
+            # An earlier version applied them as it went and set start_ep, then failed on the
+            # generator state; the fallback reset start_ep but left a scheduler that had
+            # already consumed its steps, so the "fresh" run over-stepped and died. A partial
+            # restore is worse than no restore.
             try:
-                _st = torch.load(_ck, map_location=dev, weights_only=False)
+                _st = torch.load(_ck, map_location="cpu", weights_only=False)
+                _need = ("model", "opt", "best", "bad", "ep")
+                if not all(k in _st for k in _need):
+                    raise KeyError("checkpoint is missing %s" % [k for k in _need if k not in _st])
+                _r = _st.get("rng") or {}
+                _tr = _r.get("torch")
+                if _tr is not None:  # must be a CPU uint8 tensor whatever it was saved as
+                    _tr = torch.as_tensor(_tr, dtype=torch.uint8).cpu()
+            except Exception as exc:
+                log(f"    [checkpoint unreadable ({exc}); starting over]")
+                _st = None
+            if _st is not None:
                 model.load_state_dict(_st["model"])
                 opt.load_state_dict(_st["opt"])
-                if _st.get("sched") is not None:
+                if _st.get("sched") is not None and sched is not None:
                     sched.load_state_dict(_st["sched"])
                 if ema is not None and _st.get("ema") is not None:
                     ema.model.load_state_dict(_st["ema"])
                 best, bad, start_ep = _st["best"], _st["bad"], _st["ep"] + 1
                 best_state = _st.get("best_state")
-                _r = _st.get("rng") or {}
-                if _r.get("torch") is not None:
-                    torch.set_rng_state(
-                        _r["torch"].cpu() if hasattr(_r["torch"], "cpu") else _r["torch"]
-                    )
+                if _tr is not None:
+                    torch.set_rng_state(_tr)
                 if _r.get("cuda") is not None and torch.cuda.is_available():
-                    torch.cuda.set_rng_state_all(_r["cuda"])
+                    try:
+                        torch.cuda.set_rng_state_all(
+                            [torch.as_tensor(c, dtype=torch.uint8).cpu() for c in _r["cuda"]]
+                        )
+                    except Exception:
+                        pass  # a device-count change is not worth losing the run over
                 if _r.get("numpy") is not None:
                     np.random.set_state(_r["numpy"])
                 if _r.get("python") is not None:
                     random.setstate(_r["python"])
                 log(f"    [resumed at ep{start_ep}, best {best:.5f}]")
-            except Exception as exc:  # a corrupt checkpoint must not cost the whole run
-                log(f"    [checkpoint unreadable ({exc}); starting over]")
-                start_ep = 0
     for ep in range(start_ep, epochs):
         model.train()
         for xb, yb in dl:
@@ -526,7 +541,7 @@ def train_one(
                     # differently from the run it continues, so it would not land where an
                     # uninterrupted run lands -- which is the one property resume must have.
                     "rng": {
-                        "torch": torch.get_rng_state(),
+                        "torch": torch.get_rng_state().cpu().to(torch.uint8),
                         "cuda": torch.cuda.get_rng_state_all()
                         if torch.cuda.is_available()
                         else None,
