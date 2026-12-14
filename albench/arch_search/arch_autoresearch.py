@@ -52,7 +52,11 @@ TRAIN_NOTE = (
     "prefer ideas that are both strong and efficient.\n\n"
     "You may ALSO choose the TRAINING recipe for each architecture. After its code block, add a line:\n"
     '  ### TRAIN: {{"optimizer":"muon|adamw|adam","lr":2e-3,"weight_decay":1e-5,'
-    '"batch_size":128,"epochs":80,"lr_schedule":"onecycle|plateau|cosine"}}\n'
+    '"batch_size":128,"epochs":80,"lr_schedule":"onecycle|plateau|cosine","ema_decay":0}}\n'
+    "ema_decay keeps an exponential moving average of the weights and validates on it; 0 is "
+    "off, 0.99-0.999 are typical. It helps where a model overfits, and the decay is counted "
+    "in OPTIMIZER STEPS -- a value only takes effect after about 9/(1-d) of them, so on a "
+    "short run a high decay never warms up and does nothing.\n"
     "muon (orthogonalized momentum) often beats AdamW on conv stacks. Reverse-complement and "
     "random-shift augmentation are ALWAYS applied for you, so do not implement them. If you omit "
     "### TRAIN, reasonable settings are sampled for you — so feel free to specify only what you care about."
@@ -324,6 +328,12 @@ def sample_train(spec):
         "batch_size": int(spec.get("batch_size", r.choice([64, 128, 256]))),
         "epochs": int(spec.get("epochs", 80)),
         "lr_schedule": spec.get("lr_schedule", r.choice(["onecycle", "plateau", "cosine"])),
+        # Per-architecture, not harness-wide. Weight averaging is reported to help most where
+        # a model overfits most, which is a property of the architecture and its schedule, not
+        # of the run -- so forcing one value on every proposal would hide where it pays and
+        # confound any architecture comparison made under it. AL_EMA remains the override for
+        # a deliberately uniform arm; otherwise a proposal states its own, and most sample 0.
+        "ema_decay": float(spec.get("ema_decay", r.choice([0.0, 0.0, 0.0, 0.99, 0.999]))),
     }
     return out
 
@@ -370,7 +380,8 @@ def train_one(model, Xtr, ytr, Xva, yva, tc, device="cuda", max_sec=900, log=pri
     yva_t = torch.from_numpy(yva).to(dev)
     best, best_state, bad = np.inf, None, 0
     _nf_run = _nf_total = 0
-    ema_decay = float(os.environ.get("AL_EMA", "0") or 0)
+    # The recipe's own value unless AL_EMA pins one for the whole run.
+    ema_decay = float(os.environ.get("AL_EMA") or tc.get("ema_decay", 0) or 0)
     ema = _EMA(model, ema_decay) if ema_decay > 0 else None
     ema_n = 0
     t0 = time.time()

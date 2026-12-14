@@ -38,9 +38,17 @@ mkdir -p "$KOO/logs" "$KOO/outputs/me132" /tmp/$USER/mpl /tmp/$USER/tmp
 SIZES=(10000 30000 100000)
 CFGS=(e800_wd4 e500_wd2 e500)      # the tuned per-size recipe, the reference LegNet's own
 i=$SLURM_ARRAY_TASK_ID
-D=${SIZES[$(( i % 3 ))]}
-CFG=${CFGS[$(( i % 3 ))]}
-ARM=$(( i / 3 ))
+# 0-2: LegNet, one per size. 3-14: the menu arm, each size split over four shards.
+# Sharding rather than a smaller k, because --k takes the FIRST k of the stored priority
+# order while me128's ens(10) was the BEST 10 of 40 by validation r. Choosing ten from forty
+# carries a selection advantage that training ten does not, so a k=10 arm would have been
+# compared against a differently-built number.
+if [ "$i" -lt 3 ]; then
+  ARM=0; D=${SIZES[$i]}; CFG=${CFGS[$i]}; SHARD=0; NSHARD=1
+else
+  ARM=1; j=$(( i - 3 )); D=${SIZES[$(( j / 4 ))]}; CFG=${CFGS[$(( j / 4 ))]}
+  SHARD=$(( j % 4 )); NSHARD=4
+fi
 POOL="$KOO/pools/me128_genomic_d${D}.npz"
 [ -f "$POOL" ] || { echo "me132: me128 never built $POOL"; exit 1; }
 
@@ -55,18 +63,15 @@ if [ "$ARM" -eq 0 ]; then
     --D "$D" --cfg "$CFG" --seeds "$SEEDS" --ctx 20 --save-weights \
     --pool "$POOL" --out-root "$KOO/outputs/me132/${TAG}"
 else
-  TAG="menu_nopatience_d${D}"
+  TAG="menu_nopatience_d${D}"   # shards share one directory; stacking happens after
   export AL_MENU_FORCE_EPOCHS=1
   echo "me132 $TAG: menu at the tuned horizon with early stopping out of the way"
   # A patience larger than any horizon means the schedule runs to its end, which is what the
   # reference LegNet does. The wall-clock cap in the recipe is still the real guard.
-  # Ten members, one seed. With stopping disabled each member runs its FULL schedule against
-  # a per-member cap of 360 H100-minutes at 100k, so the 40 member-fits me128 used would need
-  # far more wall-clock than any queue allows. me128 showed the ensemble peaks at the top 5-10
-  # and that stacking all ~40 is worse than the top 5, so ten is the informative number
-  # anyway, not a concession.
+  # The same 20 configurations x 2 seeds me128 trained, split four ways so that disabling
+  # early stopping -- which makes every member run its full schedule -- still fits a queue.
   .venv/bin/python -m albench.cli menu train \
-    --pool "$POOL" --size "$D" --k 10 --seeds 1 --patience 100000 \
+    --pool "$POOL" --size "$D" --seeds 2 --patience 100000 --shard "${SHARD}/${NSHARD}" \
     --out "$KOO/outputs/me132/${TAG}"
 fi
 
