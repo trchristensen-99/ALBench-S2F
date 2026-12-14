@@ -41,6 +41,17 @@ export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
 export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
 export LLM_MODEL="${LLM_MODEL:-sonnet}"
+# The proposer shells out to `claude`, which is not on a compute node's PATH. pa118 set
+# CLAUDE_BIN; the dispatcher prepends PATH. Set both, since which one is honoured depends on
+# the call path, and a miss costs a whole cell: the loop retries, fails identically each
+# round, and aborts after the data is already loaded.
+export PATH="/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
+export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude
+command -v claude >/dev/null || { echo "ar129: claude CLI not on PATH"; exit 1; }
+# Prove it can actually answer before spending the allocation on data loading.
+echo "Reply with the word OK." | timeout 180 claude -p --model "$LLM_MODEL" >/tmp/$USER/ar129_auth.txt 2>&1 \
+  || { echo "ar129: the CLI did not answer -- $(tail -2 /tmp/$USER/ar129_auth.txt)"; exit 1; }
+echo "ar129: proposer reachable ($(tr -d '\n' </tmp/$USER/ar129_auth.txt | cut -c1-40))"
 mkdir -p "$KOO/logs" "$KOO/outputs/ar129" /tmp/$USER/mpl /tmp/$USER/tmp
 
 D=10000
