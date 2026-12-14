@@ -48,11 +48,15 @@ export LLM_MODEL="${LLM_MODEL:-sonnet}"
 export PATH="/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
 export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude
 command -v claude >/dev/null || { echo "ar129: claude CLI not on PATH"; exit 1; }
-# Prove it can actually answer before spending the allocation on data loading.
-echo "Reply with the word OK." | timeout 180 claude -p --model "$LLM_MODEL" >/tmp/$USER/ar129_auth.txt 2>&1 \
-  || { echo "ar129: the CLI did not answer -- $(tail -2 /tmp/$USER/ar129_auth.txt)"; exit 1; }
-echo "ar129: proposer reachable ($(tr -d '\n' </tmp/$USER/ar129_auth.txt | cut -c1-40))"
 mkdir -p "$KOO/logs" "$KOO/outputs/ar129" /tmp/$USER/mpl /tmp/$USER/tmp
+
+# Prove the proposer can answer before spending the allocation on data loading. This must
+# come after the mkdir above: an earlier version wrote its probe into a directory that did
+# not exist yet and reported "the CLI did not answer".
+AUTH=/tmp/$USER/tmp/ar129_auth.txt
+echo "Reply with the word OK." | timeout 180 claude -p --model "$LLM_MODEL" >"$AUTH" 2>&1 \
+  || { echo "ar129: the CLI did not answer -- $(tail -2 "$AUTH" 2>/dev/null)"; exit 1; }
+echo "ar129: proposer reachable ($(tr -d '\n' <"$AUTH" | cut -c1-40))"
 
 D=10000
 i=$SLURM_ARRAY_TASK_ID
