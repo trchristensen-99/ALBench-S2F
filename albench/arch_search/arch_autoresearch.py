@@ -338,7 +338,32 @@ def sample_train(spec):
     return out
 
 
-def train_one(model, Xtr, ytr, Xva, yva, tc, device="cuda", max_sec=900, log=print):
+def train_one(
+    model,
+    Xtr,
+    ytr,
+    Xva,
+    yva,
+    tc,
+    device="cuda",
+    max_sec=900,
+    log=print,
+    ckpt_dir=None,
+    on_epoch=None,
+):
+    """Train one design; optionally checkpoint every epoch so the run survives being ended.
+
+    ``ckpt_dir`` makes each epoch resumable: the model, optimizer, scheduler, EMA shadow and
+    the best state seen so far are written there, and a later call with the same directory
+    continues from the last completed epoch instead of starting over. ``on_epoch(ep, vmse,
+    best)`` is called after each validation pass and may return ``"stop"`` to end the run and
+    keep its score, or ``"pause"`` to leave the run unfinished for a later call to continue.
+
+    Both default to off and the path without them is unchanged, because every result so far
+    was produced by it. With them, a design can ask for a short time limit -- which starts
+    sooner on a busy cluster, survives preemption on a nice queue, and lets a search give
+    GPUs back without losing the work already done.
+    """
     import torch
     from torch.utils.data import DataLoader, TensorDataset
 
@@ -385,7 +410,36 @@ def train_one(model, Xtr, ytr, Xva, yva, tc, device="cuda", max_sec=900, log=pri
     ema = _EMA(model, ema_decay) if ema_decay > 0 else None
     ema_n = 0
     t0 = time.time()
-    for ep in range(epochs):
+    start_ep, _ck = 0, None
+    if ckpt_dir:
+        _ck = os.path.join(ckpt_dir, "train_one.pt")
+        if os.path.exists(_ck):
+            try:
+                _st = torch.load(_ck, map_location=dev, weights_only=False)
+                model.load_state_dict(_st["model"])
+                opt.load_state_dict(_st["opt"])
+                if _st.get("sched") is not None:
+                    sched.load_state_dict(_st["sched"])
+                if ema is not None and _st.get("ema") is not None:
+                    ema.model.load_state_dict(_st["ema"])
+                best, bad, start_ep = _st["best"], _st["bad"], _st["ep"] + 1
+                best_state = _st.get("best_state")
+                _r = _st.get("rng") or {}
+                if _r.get("torch") is not None:
+                    torch.set_rng_state(
+                        _r["torch"].cpu() if hasattr(_r["torch"], "cpu") else _r["torch"]
+                    )
+                if _r.get("cuda") is not None and torch.cuda.is_available():
+                    torch.cuda.set_rng_state_all(_r["cuda"])
+                if _r.get("numpy") is not None:
+                    np.random.set_state(_r["numpy"])
+                if _r.get("python") is not None:
+                    random.setstate(_r["python"])
+                log(f"    [resumed at ep{start_ep}, best {best:.5f}]")
+            except Exception as exc:  # a corrupt checkpoint must not cost the whole run
+                log(f"    [checkpoint unreadable ({exc}); starting over]")
+                start_ep = 0
+    for ep in range(start_ep, epochs):
         model.train()
         for xb, yb in dl:
             xb = shift(xb.to(dev), int(os.environ.get("AL_SHIFT_MAX", "10")))
@@ -454,6 +508,45 @@ def train_one(model, Xtr, ytr, Xva, yva, tc, device="cuda", max_sec=900, log=pri
                 os.environ.get("AL_ONECYCLE_FULL") == "1" and tc["lr_schedule"] == "onecycle"
             ):
                 break
+        if _ck:
+            # Written to a temporary name and moved, so a job killed mid-write leaves the
+            # previous epoch's checkpoint intact rather than an unreadable one.
+            _tmp = _ck + ".part"
+            torch.save(
+                {
+                    "model": model.state_dict(),
+                    "opt": opt.state_dict(),
+                    "sched": sched.state_dict() if sched is not None else None,
+                    "ema": ema.model.state_dict() if ema is not None else None,
+                    "best": best,
+                    "bad": bad,
+                    "ep": ep,
+                    "best_state": best_state,
+                    # Without the generator states a resumed run shuffles and drops out
+                    # differently from the run it continues, so it would not land where an
+                    # uninterrupted run lands -- which is the one property resume must have.
+                    "rng": {
+                        "torch": torch.get_rng_state(),
+                        "cuda": torch.cuda.get_rng_state_all()
+                        if torch.cuda.is_available()
+                        else None,
+                        "numpy": np.random.get_state(),
+                        "python": random.getstate(),
+                    },
+                },
+                _tmp,
+            )
+            os.replace(_tmp, _ck)
+        if on_epoch is not None:
+            _say = on_epoch(ep, vmse, best)
+            if _say == "stop":
+                log(f"    [asked to stop at ep{ep}]")
+                break
+            if _say == "pause":
+                # Unfinished on purpose: the caller will start this run again and the
+                # checkpoint above carries it on. Returning no model says so.
+                log(f"    [pausing at ep{ep}; checkpoint kept]")
+                return None, {"paused": True, "epochs_trained": ep + 1, "best_val_mse": best}, used
         if time.time() - t0 > max_sec:
             log(f"    [time cap {max_sec}s hit at ep{ep}]")
             break
