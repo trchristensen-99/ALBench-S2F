@@ -89,7 +89,7 @@ export AL_ONECYCLE_FULL=1
 # passed neither and all eleven cells died in two seconds.
 ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10
       --model_max_min 30
-      --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/genomic_d${D}.npz")
+      --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz")
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
   # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
@@ -108,10 +108,15 @@ fi
 # stopping and the saved best state all use -- so an EMA arm costs nothing to add. It goes in
 # the tag because otherwise an EMA run would overwrite its own control.
 if [ -n "${AL_EMA:-}" ] && [ "${AL_EMA}" != "0" ]; then TAG="${TAG}_ema${AL_EMA}"; fi
+# Which corpus the SEARCH ran on is part of the cell's identity: the whole point of the
+# transfer matrix is comparing architectures found on one corpus against another.
+if [ -n "${SEARCH_CORPUS:-}" ] && [ "${SEARCH_CORPUS}" != "genomic" ]; then
+  TAG="${TAG}_on-${SEARCH_CORPUS}"
+fi
 OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
-[ -f "$REPO/outputs/grid_pools/k562_nested/genomic_d${D}.npz" ] || {
-  echo "ar129: no reservoir cache for D=$D"; exit 1; }
+[ -f "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz" ] || {
+  echo "ar129: no reservoir cache ${SEARCH_CORPUS:-genomic}_d${D}"; exit 1; }
 .venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out_dir "$OUT"
 
 # Verify the two knobs actually bit, rather than trusting that passing a flag changed
