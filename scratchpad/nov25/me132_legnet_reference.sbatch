@@ -60,8 +60,13 @@ else
   echo "me132 $TAG: menu at the tuned horizon with early stopping out of the way"
   # A patience larger than any horizon means the schedule runs to its end, which is what the
   # reference LegNet does. The wall-clock cap in the recipe is still the real guard.
+  # Ten members, one seed. With stopping disabled each member runs its FULL schedule against
+  # a per-member cap of 360 H100-minutes at 100k, so the 40 member-fits me128 used would need
+  # far more wall-clock than any queue allows. me128 showed the ensemble peaks at the top 5-10
+  # and that stacking all ~40 is worse than the top 5, so ten is the informative number
+  # anyway, not a concession.
   .venv/bin/python -m albench.cli menu train \
-    --pool "$POOL" --size "$D" --seeds 2 --patience 100000 \
+    --pool "$POOL" --size "$D" --k 10 --seeds 1 --patience 100000 \
     --out "$KOO/outputs/me132/${TAG}"
 fi
 
