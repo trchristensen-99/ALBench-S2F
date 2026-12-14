@@ -104,6 +104,10 @@ else
   unset AL_RECIPE_MODE || true
 fi
 
+# AL_EMA is read by the loop's trainer and the averaged weights are what validation, early
+# stopping and the saved best state all use -- so an EMA arm costs nothing to add. It goes in
+# the tag because otherwise an EMA run would overwrite its own control.
+if [ -n "${AL_EMA:-}" ] && [ "${AL_EMA}" != "0" ]; then TAG="${TAG}_ema${AL_EMA}"; fi
 OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
 [ -f "$REPO/outputs/grid_pools/k562_nested/genomic_d${D}.npz" ] || {
