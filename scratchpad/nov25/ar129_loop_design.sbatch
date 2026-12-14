@@ -70,8 +70,11 @@ export AL_ONECYCLE_FULL=1
 # pa118 hit the per-model wall-clock cap on 4% of its models at 200 bp; the context arm is
 # 240 bp and correspondingly slower, so the cap is raised to keep it from binding on one arm
 # and not the other.
+# --reservoir_cache is REQUIRED and --out_dir is the flag's real name; an earlier launch
+# passed neither and all eleven cells died in two seconds.
 ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10
-      --model_max_min 30)
+      --model_max_min 30
+      --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/genomic_d${D}.npz")
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
   # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
@@ -88,7 +91,9 @@ fi
 
 OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
-.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out "$OUT"
+[ -f "$REPO/outputs/grid_pools/k562_nested/genomic_d${D}.npz" ] || {
+  echo "ar129: no reservoir cache for D=$D"; exit 1; }
+.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out_dir "$OUT"
 
 # Verify the two knobs actually bit, rather than trusting that passing a flag changed
 # anything -- which is precisely the failure this whole arm exists to undo.
