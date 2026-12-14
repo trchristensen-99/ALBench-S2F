@@ -146,3 +146,13 @@ def test_a_corrupt_checkpoint_leaves_a_clean_run_not_a_half_restored_one(tmp_pat
     assert info["epochs_trained"] == CFG["epochs"], (
         "a corrupt checkpoint left the run unable to finish its schedule"
     )
+
+
+def test_resuming_an_already_finished_run_reports_it_rather_than_raising(tmp_path):
+    """A job restarted after its last epoch does no iterations; that is a finished run."""
+    d = str(tmp_path / "ck")
+    __import__("os").makedirs(d, exist_ok=True)
+    _run(ckpt=d)  # runs the whole schedule and checkpoints the final epoch
+    _, again, _ = _run(ckpt=d)
+    assert again.get("paused") is not True
+    assert again["epochs_trained"] == CFG["epochs"]

@@ -454,6 +454,9 @@ def train_one(
                 if _r.get("python") is not None:
                     random.setstate(_r["python"])
                 log(f"    [resumed at ep{start_ep}, best {best:.5f}]")
+    # A run resumed at or past its last epoch does no iterations, so the loop variable would
+    # never be bound and the summary below would raise instead of reporting a finished run.
+    ep = start_ep - 1
     for ep in range(start_ep, epochs):
         model.train()
         for xb, yb in dl:
