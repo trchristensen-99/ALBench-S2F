@@ -63,7 +63,11 @@ fi
 
 MENU="$KOO/menus/ac136_${SRC}_rep$(echo "$REPG" | tr -d "[]" | sed "s/12/all/").json"
 GLOB=$(runs_glob "$SRC" "$REPG")
-.venv/bin/python scripts/analysis/build_menu_from_runs.py --runs "$GLOB" --total 20 --out "$MENU"
+# --per-run-extra caps how much one run may contribute so a single lucky search cannot fill
+# the menu. With only two runs per corpus the default of 2 caps the menu at six entries, so
+# it is raised to give ten from each -- still an even split, not one run dominating.
+.venv/bin/python scripts/analysis/build_menu_from_runs.py --runs "$GLOB" \
+  --total 20 --per-run-extra 9 --out "$MENU"
 
 POOL="$REPO/outputs/grid_pools/k562_nested/${EVAL}_d${D}.npz"
 [ -f "$POOL" ] || { echo "ac136: no pool $POOL"; exit 1; }
