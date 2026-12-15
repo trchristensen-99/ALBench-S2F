@@ -43,21 +43,25 @@ D=10000
 CORPORA=(genomic evoaug_paper2023 hg38_random)
 # ar129 cells 2 and 3 are ctx1_ep0 rep1 and rep2; a search on a non-genomic corpus appends
 # its name to the tag.
-runs_glob () {  # $1 = corpus, $2 = rep glob
+runs_glob () {  # $1 = corpus, $2 = rep ("1", "2", or "[12]" for both)
+  # The genomic pattern must END at the replicate. `ctx1_ep0_rep*` also matches
+  # ctx1_ep0_rep2_ema0.99 and ctx1_ep0_rep1_on-hg38_random, so the "genomic" menu was being
+  # built from architectures found on the OTHER corpora -- which erases the only distinction
+  # the transfer matrix measures. The character class matches the replicate and nothing after it.
   if [ "$1" = "genomic" ]; then echo "$KOO/outputs/ar129/ctx1_ep0_rep$2"
   else echo "$KOO/outputs/ar129/ctx1_ep0_rep$2_on-$1"; fi
 }
 
 i=$SLURM_ARRAY_TASK_ID
 if [ "$i" -lt 9 ]; then
-  SRC=${CORPORA[$(( i / 3 ))]}; EVAL=${CORPORA[$(( i % 3 ))]}; REPG="*"
+  SRC=${CORPORA[$(( i / 3 ))]}; EVAL=${CORPORA[$(( i % 3 ))]}; REPG="[12]"
   TAG="transfer_from-${SRC}_on-${EVAL}"
 else
   j=$(( i - 9 )); SRC=${CORPORA[$(( j / 2 ))]}; EVAL=$SRC; REPG=$(( (j % 2) + 1 ))
   TAG="reliability_${SRC}_rep${REPG}"
 fi
 
-MENU="$KOO/menus/ac136_${SRC}_rep${REPG//\*/all}.json"
+MENU="$KOO/menus/ac136_${SRC}_rep$(echo "$REPG" | tr -d "[]" | sed "s/12/all/").json"
 GLOB=$(runs_glob "$SRC" "$REPG")
 .venv/bin/python scripts/analysis/build_menu_from_runs.py --runs "$GLOB" --total 20 --out "$MENU"
 
