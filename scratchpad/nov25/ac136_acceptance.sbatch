@@ -66,8 +66,10 @@ POOL="$REPO/outputs/grid_pools/k562_nested/${EVAL}_d${D}.npz"
 OUT="$KOO/outputs/ac136/$TAG"
 echo "ac136 $TAG: menu from $SRC -> trained on $EVAL"
 
-.venv/bin/python -m albench.cli menu train \
-  --menu "$MENU" --pool "$POOL" --size "$D" --seeds 1 --out "$OUT"
+# --menu belongs to the `menu` parser, BEFORE the subcommand: `albench menu --menu X train`.
+# Passing it after `train` is an unrecognized argument and killed all fifteen cells.
+.venv/bin/python -m albench.cli menu --menu "$MENU" train \
+  --pool "$POOL" --size "$D" --seeds 1 --out "$OUT"
 .venv/bin/python -m albench.cli menu stack --out "$OUT" --size "$D" || \
   echo "ac136: stacking failed; members are on disk and can be stacked later"
 
