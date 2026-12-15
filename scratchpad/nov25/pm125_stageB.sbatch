@@ -44,7 +44,10 @@ IFS=$'\t' read -r TAG SRC WEIGHTS SZ RULE REP EXTRA <<<"$LINE"
   echo "pm125: malformed manifest row $SLURM_ARRAY_TASK_ID: $LINE"; exit 1; }
 echo "pm125 cell $SLURM_ARRAY_TASK_ID: tag=$TAG rule=$RULE size=$SZ rep=$REP weights=${WEIGHTS:-equal}"
 
-SEEDN=30000; STEP=30000; N=60000
+# Overridable so the same runner serves both scales. The 30k default is Stage A/B's, where
+# the selection is half the corpus so composition acts undiluted; a 300k seed with a 150k
+# selection is the main run's shape, where it is a third.
+SEEDN="${PM_SEEDN:-30000}"; STEP="${PM_STEP:-30000}"; N=$(( SEEDN + STEP ))
 BANKFILE="$KOO/outputs/pm124/bank_path_rep${REP}.txt"
 [ -f "$BANKFILE" ] || BANKFILE="$KOO/outputs/pm124/bank_path.txt"
 [ -f "$BANKFILE" ] || { echo "pm125: no bank for rep $REP"; exit 1; }
@@ -111,7 +114,7 @@ fi
 # Same recipe and seed scheme as Stage A, so the two grids are directly comparable. OOD's
 # seed sd is ~8x every other endpoint, so this takes three seeds rather than two.
 .venv/bin/python scripts/program_oct22/bench33_legnet.py \
-  --D "$N" --cfg e500_wd2 \
+  --D "$N" --cfg "${PM_CFG:-e500_wd2}" \
   --seeds "0=${SEEDBASE}${SLURM_ARRAY_TASK_ID}01,1=${SEEDBASE}${SLURM_ARRAY_TASK_ID}02,2=${SEEDBASE}${SLURM_ARRAY_TASK_ID}03" \
   --ctx 20 --pool "$LAB" --out-root "$KOO/outputs/${OUTROOT}/${TAG}"
 echo "pm125 $TAG done"
