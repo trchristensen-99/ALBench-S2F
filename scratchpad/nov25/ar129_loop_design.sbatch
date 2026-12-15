@@ -67,7 +67,11 @@ i=$SLURM_ARRAY_TASK_ID
 if [ "$i" -lt 8 ]; then
   CTX=$(( (i / 2) % 2 ))      # 0 = no context (the status quo), 1 = the student input standard
   EP=$(( (i / 4) % 2 ))       # 0 = proposer's epochs, 1 = the tuned horizon
-  REP=$(( (i % 2) + 1 ))
+  # AR_REP_OFFSET gives further independent repeats of the same cell. Two repeats make a
+  # range, not a spread, and the reliability test needs the spread: repeating the genomic
+  # search moved its ensemble by 0.0299, four times the single-model sd, and whether that is
+  # real decides whether a 0.01 difference between corpora is measurable at all.
+  REP=$(( (i % 2) + 1 + ${AR_REP_OFFSET:-0} ))
   ROUNDS=3; PER=8
   TAG="ctx${CTX}_ep${EP}_rep${REP}"
 else
