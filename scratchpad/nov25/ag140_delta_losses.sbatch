@@ -32,7 +32,7 @@ export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
 mkdir -p "$KOO/logs" "$KOO/outputs/ag140" /tmp/$USER/mpl /tmp/$USER/tmp
 
 PAIRS="$KOO/pools/snv_pairs_train.npz"
-POOL="$KOO/pools/lab_pm124_union6_300000_epistemic.multicell.npz"
+POOL="$KOO/pools/sel_pm124_union6_300000_epistemic.multicell.npz"
 for f in "$PAIRS" "$POOL"; do
   [ -f "$f" ] || { echo "ag140: missing $f"; exit 1; }
 done
