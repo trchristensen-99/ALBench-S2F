@@ -35,9 +35,11 @@ IFS=$'\t' read -r SRC WEIGHTS SZ REP <<<"$LINE"
   echo "pm125p: no pool big10M_rep${REP}.npz for replicate '${REP}'"; exit 1; }
 
 WKEY=$(echo "${WEIGHTS:-equal}" | tr ',' '-')
-POOL="$KOO/pools/pm125_$(echo "$SRC" | md5sum | cut -c1-8)_${WKEY}_${SZ}_rep${REP}.npz"
+POOL="$KOO/pools/pm125_$(echo "$SRC" | md5sum | cut -c1-8)_${WKEY}_${SZ}_s${PM_SEEDN:-30000}_rep${REP}.npz"
 if [ -f "$POOL" ]; then echo "pm125p: $POOL already built"; exit 0; fi
 
+# PM_SEEDN must match what the grid cells pass, or the pool carries a shorter labelled
+# prefix than they ask for and every cell fails on rows the builder left as NaN.
 .venv/bin/python "$KOO/bin/build_mix_pool.py" --big "$KOO/pools/big10M_rep${REP}.npz" \
-  --seed-n 30000 --size "$SZ" --sources "$SRC" ${WEIGHTS:+--weights "$WEIGHTS"} --out "$POOL"
+  --seed-n "${PM_SEEDN:-30000}" --size "$SZ" --sources "$SRC" ${WEIGHTS:+--weights "$WEIGHTS"} --out "$POOL"
 echo "pm125p done: $POOL"

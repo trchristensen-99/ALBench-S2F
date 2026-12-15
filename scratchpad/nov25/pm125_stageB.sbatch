@@ -56,7 +56,7 @@ BANK=$(cat "$BANKFILE")
 # Pools are keyed by what defines them -- membership, proportions, size, replicate -- so two
 # cells that differ in any of those cannot collide on one cached file.
 WKEY=$(echo "${WEIGHTS:-equal}" | tr ',' '-')
-POOL="$KOO/pools/pm125_$(echo "$SRC" | md5sum | cut -c1-8)_${WKEY}_${SZ}_rep${REP}.npz"
+POOL="$KOO/pools/pm125_$(echo "$SRC" | md5sum | cut -c1-8)_${WKEY}_${SZ}_s${SEEDN}_rep${REP}.npz"
 if [ ! -f "$POOL" ]; then
   .venv/bin/python "$KOO/bin/build_mix_pool.py" --big "$KOO/pools/big10M_rep${REP}.npz" \
     --seed-n "$SEEDN" --size "$SZ" --sources "$SRC" ${WEIGHTS:+--weights "$WEIGHTS"} --out "$POOL"
