@@ -86,36 +86,43 @@ def main() -> int:
         extra[d] += 1
     chosen = sorted(chosen, key=lambda c: -c["val_r"])[: a.total]
 
-    menu = {
+    # A menu file is a BARE LIST of entries with these field names -- load_menu passes the
+    # parsed JSON straight to Menu.from_json, which iterates it. A dict wrapper is iterated
+    # over its keys and fails with "string indices must be integers".
+    entries = [
+        {
+            "id": c["id"],
+            "cell": c["run"],
+            "idea": c.get("idea", ""),
+            "orig_val": c["val_r"],
+            "n_params": c.get("n_params"),
+            "source": c["source"],
+            "train_config": c["train_config"],
+        }
+        for c in chosen
+    ]
+    # Provenance goes beside the menu rather than inside it, since the format has no room
+    # for it, and it is what makes a transfer result interpretable.
+    side = {
         "name": a.name or os.path.splitext(os.path.basename(a.out))[0],
-        # The provenance that makes a transfer result interpretable: which runs, how many
-        # candidates they offered, and what each contributed.
-        "built_from": {
-            "runs": [os.path.basename(d.rstrip("/")) for d in per_run],
-            "candidates_per_run": {
-                os.path.basename(d.rstrip("/")): len(v) for d, v in per_run.items()
-            },
-            "selection": "best per run, then best remaining, capped by --per-run-extra",
+        "runs": [os.path.basename(d.rstrip("/")) for d in per_run],
+        "candidates_per_run": {os.path.basename(d.rstrip("/")): len(v) for d, v in per_run.items()},
+        "contributed": {
+            os.path.basename(d.rstrip("/")): sum(
+                1 for c in chosen if c["run"] == os.path.basename(d.rstrip("/"))
+            )
+            for d in per_run
         },
-        "entries": [
-            {
-                "id": c["id"],
-                "source": c["source"],
-                "train_config": c["train_config"],
-                "n_params": c.get("n_params"),
-                "search_val_r": c["val_r"],
-                "from_run": c["run"],
-            }
-            for c in chosen
-        ],
+        "selection": "best per run, then best remaining, capped by --per-run-extra",
     }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or ".", exist_ok=True)
     with open(a.out, "w") as fh:
-        json.dump(menu, fh, indent=1)
+        json.dump(entries, fh, indent=1)
+    with open(a.out.replace(".json", "_provenance.json"), "w") as fh:
+        json.dump(side, fh, indent=1)
     print(f"{len(chosen)} configurations from {len(per_run)} runs -> {a.out}")
-    for d, n in menu["built_from"]["candidates_per_run"].items():
-        got = sum(1 for c in chosen if c["run"] == d)
-        print(f"  {d:<34} offered {n:>3}, contributed {got}")
+    for d, n in side["candidates_per_run"].items():
+        print(f"  {d:<34} offered {n:>3}, contributed {side['contributed'][d]}")
     return 0
 
 
