@@ -91,7 +91,10 @@ def main() -> int:
     # over its keys and fails with "string indices must be integers".
     entries = [
         {
-            "id": c["id"],
+            # Qualified by the run: every run numbers its proposals from r00_arch_00, so
+            # bare ids collide the moment a menu draws from more than one -- which is the
+            # whole point of drawing across corpora. Menu refuses duplicate ids.
+            "id": f"{c['run']}__{c['id']}",
             "cell": c["run"],
             "idea": c.get("idea", ""),
             "orig_val": c["val_r"],
