@@ -15,7 +15,7 @@
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=200G
+#SBATCH --mem=64G   # measured: peak 27.9G across the stages that share this runner
 #SBATCH --time=1-00:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/pm125_%A_%a.log
 set -euo pipefail

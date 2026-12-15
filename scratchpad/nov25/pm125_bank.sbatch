@@ -10,10 +10,9 @@
 #SBATCH --account=cshlsbs
 #SBATCH --qos=slow_nice
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=h100
 #SBATCH --exclude=bamgpu23
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=120G
+#SBATCH --mem=32G   # measured: bank training only
 #SBATCH --time=1-00:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/pm125b_%A_%a.log
 set -euo pipefail

@@ -13,7 +13,7 @@
 #SBATCH --account=cshlsbs
 #SBATCH --qos=cpu_snice
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=250G
+#SBATCH --mem=160G   # measured: loads the full 10M pool
 #SBATCH --time=08:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/pm125p_%A_%a.log
 set -euo pipefail

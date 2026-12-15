@@ -30,8 +30,11 @@
 #SBATCH --job-name=ar129
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
+#SBATCH --constraint=h100   # the ONLY script that needs it: a slower
+# GPU fits fewer models into the same train-time budget, so the fixed
+# model count this arm depends on would become a comparison of N.
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=200G
+#SBATCH --mem=32G   # measured: peak 5.9G; H100 kept, the budget caps train time
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/ar129_%A_%a.log
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F

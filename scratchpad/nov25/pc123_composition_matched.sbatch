@@ -24,7 +24,7 @@
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=400G
+#SBATCH --mem=64G   # measured: same shape as the pm125 cells
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/pc123_%A_%a.log
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F

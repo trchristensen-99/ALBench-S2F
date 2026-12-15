@@ -29,7 +29,7 @@
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=200G
+#SBATCH --mem=200G   # measured: S2 unfreezes the encoder; not yet measured
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/ya134_%A_%a.log
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F

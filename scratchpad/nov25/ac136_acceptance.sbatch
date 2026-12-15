@@ -28,7 +28,7 @@
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=200G
+#SBATCH --mem=32G   # measured: menu training plus menu building
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/ac136_%A_%a.log
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F

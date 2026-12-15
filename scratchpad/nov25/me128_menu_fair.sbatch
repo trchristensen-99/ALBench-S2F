@@ -22,7 +22,7 @@
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=200G
+#SBATCH --mem=16G   # measured: peak 4.1G
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/me128_%A_%a.log
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
