@@ -158,15 +158,21 @@ trained = [m for m in metas if m.get("val_pearson") is not None]
 if not trained:
     print(f"ar129: WARNING {len(metas)} metas, none with val_pearson -- cannot verify the arm")
     raise SystemExit(0)
+import os
 eps = [m["epochs_trained"] for m in trained if m.get("epochs_trained")]
 vp = sorted(m["val_pearson"] for m in trained)
 print(
     f"ar129: {len(trained)} trained models, epochs {min(eps, default='?')}-{max(eps, default='?')}, "
     f"val_pearson max {vp[-1]:.4f} median {vp[len(vp) // 2]:.4f}"
 )
-# The epoch budget is the one thing these metas CAN settle, so it stays enforced.
-if ep == 1 and eps and max(eps) < 700:
-    raise SystemExit(f"ar129: tuned arm reached only {max(eps)} epochs, not 800 -- recipe ignored")
+# The epoch budget is the one thing these metas CAN settle, so it stays enforced -- but
+# against the recipe THIS cell was given, not a constant. The tuned recipe is per size
+# (800 at 10k, 500 at 30k and 100k), so a hardcoded 800 failed every 30k and 100k cell
+# AFTER it had trained its models correctly.
+want = int(os.environ.get("AL_TUNED_RECIPE", "adamw,0,0,0,800,x").split(",")[4])
+if ep == 1 and eps and max(eps) < 0.875 * want:
+    raise SystemExit(
+        f"ar129: tuned arm reached only {max(eps)} epochs against {want} -- recipe ignored")
 if ep == 0 and eps and min(eps) > 400:
     raise SystemExit(f"ar129: proposer arm trained to {min(eps)}; it was to choose its own")
 PY
