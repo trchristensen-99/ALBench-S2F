@@ -46,13 +46,17 @@ KOO, guide = sys.argv[1], sys.argv[2]
 from albench.acquisition.legnet_bank import LegNetBank
 
 # An INDEPENDENT bank: same architecture family as the guide, different seeds, and crucially
-# never used to steer these designs. Prefer one trained on the same data so the comparison is
-# about seeds rather than about what each model saw.
-cands = [d for d in sorted(glob.glob(f"{KOO}/outputs/me132/legnet_d*/*")) if os.path.isdir(d)]
-cands = [d for d in cands if glob.glob(f"{d}/*.pt")]
+# never used to steer these designs. pb89 trained pilots A/B/C on the SAME genomic 300k under
+# the SAME recipe with deliberately disjoint seed triples, which is exactly this comparison:
+# guide is pilotA, so pilotB differs from it by seed alone and by nothing else. (me132 is not
+# a candidate -- bench33 writes npz and _meta.json, never checkpoints, so a bank cannot be
+# loaded from it at all.)
+cands = [d for d in (f"{KOO}/outputs/pb89/pilotB/bench38_ln_e300_wd05_300k_c20",
+                     f"{KOO}/outputs/pb89/pilotC/bench38_ln_e300_wd05_300k_c20")
+         if glob.glob(f"{d}/*.pt")]
 if not cands:
-    raise SystemExit("is144: no independent LegNet bank with checkpoints; me132 must finish first")
-indep = cands[-1]
+    raise SystemExit("is144: pb89 pilotB/pilotC have no checkpoints; the independent bank must train first")
+indep = cands[0]
 print(f"independent bank: {indep} ({len(glob.glob(f'{indep}/*.pt'))} members)")
 gb, ib = LegNetBank(guide), LegNetBank(indep)
 
