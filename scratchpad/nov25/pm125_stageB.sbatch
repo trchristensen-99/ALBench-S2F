@@ -47,7 +47,16 @@ echo "pm125 cell $SLURM_ARRAY_TASK_ID: tag=$TAG rule=$RULE size=$SZ rep=$REP wei
 # Overridable so the same runner serves both scales. The 30k default is Stage A/B's, where
 # the selection is half the corpus so composition acts undiluted; a 300k seed with a 150k
 # selection is the main run's shape, where it is a third.
-SEEDN="${PM_SEEDN:-30000}"; STEP="${PM_STEP:-30000}"; N=$(( SEEDN + STEP ))
+SEEDN="${PM_SEEDN:-30000}"; STEP="${PM_STEP:-30000}"
+# A scaling ladder needs a different step per cell, not one for the whole array. If a
+# _steps.tsv sits beside the manifest, line N gives this cell's step; otherwise PM_STEP
+# applies as before and nothing changes for the grids already using it.
+STEPFILE="${MAN%.tsv}_steps.tsv"
+if [ -f "$STEPFILE" ]; then
+  S_=$(sed -n "$(( SLURM_ARRAY_TASK_ID + 1 ))p" "$STEPFILE")
+  [ -n "$S_" ] && STEP="$S_"
+fi
+N=$(( SEEDN + STEP ))
 BANKFILE="$KOO/outputs/pm124/bank_path_rep${REP}.txt"
 [ -f "$BANKFILE" ] || BANKFILE="$KOO/outputs/pm124/bank_path.txt"
 [ -f "$BANKFILE" ] || { echo "pm125: no bank for rep $REP"; exit 1; }
@@ -62,7 +71,7 @@ if [ ! -f "$POOL" ]; then
     --seed-n "$SEEDN" --size "$SZ" --sources "$SRC" ${WEIGHTS:+--weights "$WEIGHTS"} --out "$POOL"
 fi
 
-SEL="$KOO/pools/sel_${OUTROOT}_${TAG}.npz"
+SEL="$KOO/pools/sel_${OUTROOT}_${TAG}_n${STEP}.npz"
 if [ ! -f "$SEL" ]; then
   # shellcheck disable=SC2086 -- EXTRA is a deliberate word-split of the manifest's flags
   .venv/bin/python -m albench.acquisition.run_al \
@@ -92,7 +101,7 @@ print(f"pm125: {got:,} scored; selected " +
       "  ".join(f"{k}:{100 * v / len(picked):.1f}" for k, v in sorted(c.items())))
 PY
 
-LAB="$KOO/pools/lab_${OUTROOT}_${TAG}.npz"
+LAB="$KOO/pools/lab_${OUTROOT}_${TAG}_n${STEP}.npz"
 if [ ! -f "$LAB" ]; then
   .venv/bin/python scripts/label_pool_multicell.py label \
     --in "$SEL" --outdir "$KOO/pools" --cells k562 --mode ensemble
