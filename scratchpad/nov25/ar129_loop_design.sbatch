@@ -61,7 +61,10 @@ echo "Reply with the word OK." | timeout 180 claude -p --model "$LLM_MODEL" >"$A
   || { echo "ar129: the CLI did not answer -- $(tail -2 "$AUTH" 2>/dev/null)"; exit 1; }
 echo "ar129: proposer reachable ($(tr -d '\n' <"$AUTH" | cut -c1-40))"
 
-D=10000
+# The menu loses to LegNet at 30k (-0.021) and 100k (-0.027) but ties at 10k -- and every
+# architecture in it was discovered AT 10k and never re-searched. Searching at the size the
+# models will be trained at is the obvious first explanation, and AR_D makes it testable.
+D="${AR_D:-10000}"
 i=$SLURM_ARRAY_TASK_ID
 # 0-7: the 2x2 x 2 replicates.  8-10: rounds-vs-breadth at a fixed model count.
 if [ "$i" -lt 8 ]; then
@@ -106,7 +109,15 @@ else
 fi
 if [ "$EP" -eq 1 ]; then
   export AL_RECIPE_MODE=tuned
-  export AL_TUNED_RECIPE="adamw,0.01,0.4,1024,800,onecycle"   # bench33 e800_wd4, the 10k rung
+  # The tuned recipe is per size, as docs/TUNED_LEGNET.md measured it: a schedule that is
+  # right at 10k is wrong at 100k, and handing every size the 10k recipe would confound the
+  # size axis with a mis-set schedule.
+  case "$D" in
+    10000)  export AL_TUNED_RECIPE="adamw,0.01,0.4,1024,800,onecycle" ;;   # e800_wd4
+    30000)  export AL_TUNED_RECIPE="adamw,0.01,0.2,1024,500,onecycle" ;;   # e500_wd2
+    100000) export AL_TUNED_RECIPE="adamw,0.01,0.1,1024,500,onecycle" ;;   # e500
+    *) echo "ar129: no tuned recipe for D=$D"; exit 1 ;;
+  esac
 else
   unset AL_RECIPE_MODE || true
 fi
@@ -120,6 +131,7 @@ if [ -n "${AL_EMA:-}" ] && [ "${AL_EMA}" != "0" ]; then TAG="${TAG}_ema${AL_EMA}
 if [ -n "${SEARCH_CORPUS:-}" ] && [ "${SEARCH_CORPUS}" != "genomic" ]; then
   TAG="${TAG}_on-${SEARCH_CORPUS}"
 fi
+[ "$D" != "10000" ] && TAG="${TAG}_d${D}"
 OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
 [ -f "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz" ] || {
