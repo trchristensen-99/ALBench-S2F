@@ -57,7 +57,11 @@ if [ "$i" -lt 9 ]; then
   SRC=${CORPORA[$(( i / 3 ))]}; EVAL=${CORPORA[$(( i % 3 ))]}; REPG="[12]"
   TAG="transfer_from-${SRC}_on-${EVAL}"
 else
-  j=$(( i - 9 )); SRC=${CORPORA[$(( j / 2 ))]}; EVAL=$SRC; REPG=$(( (j % 2) + 1 ))
+  # AC_REP_OFFSET reaches the later search repeats. Two points are a range; the spread this
+  # test exists to measure needs more, and on genomic that range was 0.0299 -- larger than
+  # the composition gaps the main run has to resolve.
+  j=$(( i - 9 )); SRC=${CORPORA[$(( j / 2 ))]}; EVAL=$SRC
+  REPG=$(( (j % 2) + 1 + ${AC_REP_OFFSET:-0} ))
   TAG="reliability_${SRC}_rep${REPG}"
 fi
 
