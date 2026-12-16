@@ -32,10 +32,19 @@ export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
 mkdir -p "$KOO/logs" "$KOO/outputs/ag140" /tmp/$USER/mpl /tmp/$USER/tmp
 
 PAIRS="$KOO/pools/snv_pairs_train.npz"
-POOL="$KOO/pools/sel_pm124_union6_300000_epistemic.multicell.npz"
+# Written by rl142: the same rows, labelled in BOTH cells in one oracle pass.
+POOL="$KOO/pools/dual/sel_pm124_union6_300000_epistemic.multicell.npz"
 for f in "$PAIRS" "$POOL"; do
-  [ -f "$f" ] || { echo "ag140: missing $f"; exit 1; }
+  [ -f "$f" ] || { echo "ag140: missing $f (rl142 writes the dual-cell pool)"; exit 1; }
 done
+# The between-cell term is the axis under test, so refuse to run without its target rather
+# than train eight cells that silently optimise nothing.
+.venv/bin/python -c "
+import numpy as np, sys
+z = np.load('$POOL', allow_pickle=True)
+if 'hepg2_label' not in z.files:
+    sys.exit('ag140: pool has no hepg2_label; the cell-delta loss has no target')
+"
 
 # snv_weight 1 is sv121's answer for the within-cell term; the axis under test is the
 # between-cell weight, with 0 as its own control.
