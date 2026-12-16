@@ -52,6 +52,10 @@ compute:
 
 rules:
   - "No compute on a login node: every training run goes through Slurm."
+  - "Run `evoloop run` with /cm/shared/apps/slurm/current/bin on PATH. The CONTROLLER shells
+     out to sbatch itself, and Slurm's bin is not on the default login-node PATH; without it
+     the run pauses on `No such file or directory: 'sbatch'`. The setup lines below are
+     exported inside the job and cannot fix this -- the controller's own environment can."
   - "Never `uv pip install` from inside a job; the shared venv is installed from a login node."
   - "Request GPUs untyped and pin the model with --constraint, so slow_nice allows 40 and not 20."
   - "bamgpu23 has a GPU with an uncorrected ECC error; keep it excluded until it is drained."
