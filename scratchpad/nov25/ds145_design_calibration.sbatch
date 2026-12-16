@@ -41,7 +41,11 @@ export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
 mkdir -p "$KOO/logs" "$KOO/outputs/ds145" /tmp/$USER/mpl /tmp/$USER/tmp
 
-MEMB=(1 1 1 4 4 4 12 12 12)
+# guide_members is a SLICE of the bank (list(models)[:k]), so it caps silently at however
+# many seeds exist. The only 300k bank has three, so the levels are 1/2/3 -- asking for 12
+# would have produced three identical cells labelled as different ones. A wider bank is
+# training (ds146); rerun at 1/4/12 when it lands.
+MEMB=(1 1 1 2 2 2 3 3 3)
 STEP=(300 1000 3000 300 1000 3000 300 1000 3000)
 i=$SLURM_ARRAY_TASK_ID
 M=${MEMB[$i]}; NS=${STEP[$i]}
