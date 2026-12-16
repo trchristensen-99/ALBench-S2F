@@ -1670,6 +1670,12 @@ def _train_ag_s2_student(
         logger.info(
             f"  S2: warmup_epochs overridden to {warmup_epochs} (from S2_WARMUP_EPOCHS env)"
         )
+    # Every other S2 knob could be moved from the environment except the one that sets the
+    # cost. At 4.85M yeast sequences and batch 64 the configured 50 epochs is 3.8M gradient
+    # steps through an unfrozen encoder, which is why a single fold runs for days.
+    if _ep := os.environ.get("S2_EPOCHS"):
+        epochs = int(_ep)
+        logger.info(f"  S2: epochs overridden to {epochs} (from S2_EPOCHS env)")
 
     task_cfg = TASK_CONFIGS[task]
     head_name = f"s2f_exp1_s2_{task}_{seed}"
