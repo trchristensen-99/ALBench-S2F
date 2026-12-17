@@ -40,6 +40,7 @@ set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
 KOO=/grid/koo/home/christen/nov25_extra
 cd "$REPO"
+export AL_MAX_PARAMS="${AR_MAX_PARAMS:-40000000}"
 export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
 export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
@@ -70,6 +71,10 @@ i=$SLURM_ARRAY_TASK_ID
 if [ "$i" -lt 8 ]; then
   CTX=$(( (i / 2) % 2 ))      # 0 = no context (the status quo), 1 = the student input standard
   EP=$(( (i / 4) % 2 ))       # 0 = proposer's epochs, 1 = the tuned horizon
+  # Both axes are settled -- context is worth about +0.07 and the tuned horizon is what the
+  # LegNet reference needed -- so by default every cell runs with them ON and the draws go
+  # to architectures instead. AR_KEEP_2X2=1 restores the factorial for a re-test.
+  if [ "${AR_KEEP_2X2:-0}" != "1" ]; then CTX=1; EP=1; fi
   # AR_REP_OFFSET gives further independent repeats of the same cell. Two repeats make a
   # range, not a spread, and the reliability test needs the spread: repeating the genomic
   # search moved its ensemble by 0.0299, four times the single-model sd, and whether that is
@@ -97,8 +102,14 @@ export AL_ONECYCLE_FULL=1
 # and not the other.
 # --reservoir_cache is REQUIRED and --out_dir is the flag's real name; an earlier launch
 # passed neither and all eleven cells died in two seconds.
-ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --budget_hours 10
-      --model_max_min 30
+# The per-model wall clock is what really bounds the search space. The PI's loop found its
+# best models at 7-18M params and 240-360 epochs; none of those fits in 30 minutes, so a
+# 30-minute cap silently excludes the whole region where his winners live and the search
+# cannot find them however many draws it takes. Raised, and exposed so it can be swept.
+ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect
+      --budget_hours "${AR_BUDGET_HOURS:-20}"
+      --model_max_min "${AR_MODEL_MAX_MIN:-90}"
+      --max_params "${AR_MAX_PARAMS:-40000000}"
       --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz")
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
@@ -116,6 +127,7 @@ if [ "$EP" -eq 1 ]; then
     10000)  export AL_TUNED_RECIPE="adamw,0.01,0.4,1024,800,onecycle" ;;   # e800_wd4
     30000)  export AL_TUNED_RECIPE="adamw,0.01,0.2,1024,500,onecycle" ;;   # e500_wd2
     100000) export AL_TUNED_RECIPE="adamw,0.01,0.1,1024,500,onecycle" ;;   # e500
+    300000) export AL_TUNED_RECIPE="adamw,0.01,0.05,1024,300,onecycle" ;;  # e300_wd05
     *) echo "ar129: no tuned recipe for D=$D"; exit 1 ;;
   esac
 else
