@@ -123,6 +123,11 @@ ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect
       --budget_hours "${AR_BUDGET_HOURS:-$DEFAULT_BUDGET_H}"
       --model_max_min "${AR_MODEL_MAX_MIN:-$DEFAULT_MODEL_MIN}"
       --max_params "${AR_MAX_PARAMS:-40000000}"
+      # 341 architectures already tried on THIS task by the reference searches, scored,
+      # with their parameter counts and converged epochs -- failures included, since a
+      # leaderboard that hides them invites repeats. The proposer starts from what is known
+      # instead of rediscovering it; the file names the database for anything deeper.
+      --context_file "${AR_CONTEXT:-$KOO/bin/cameo_digest.txt}"
       --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz")
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
