@@ -71,10 +71,14 @@ i=$SLURM_ARRAY_TASK_ID
 if [ "$i" -lt 8 ]; then
   CTX=$(( (i / 2) % 2 ))      # 0 = no context (the status quo), 1 = the student input standard
   EP=$(( (i / 4) % 2 ))       # 0 = proposer's epochs, 1 = the tuned horizon
-  # Both axes are settled -- context is worth about +0.07 and the tuned horizon is what the
-  # LegNet reference needed -- so by default every cell runs with them ON and the draws go
-  # to architectures instead. AR_KEEP_2X2=1 restores the factorial for a re-test.
-  if [ "${AR_KEEP_2X2:-0}" != "1" ]; then CTX=1; EP=1; fi
+  # Context is settled -- worth about +0.07 -- so it is always on and no longer an axis.
+  # EPOCHS are NOT settled and must stay one. The CAMEO full-Gosai study (668,946 rows)
+  # reports best_epoch 66-115, median 90, where the same author's 30k search needed 240-360:
+  # the right horizon FALLS as the dataset grows, so pinning the small-D tuned budget at
+  # large D would overtrain. The proposer picks epochs, early stopping keeps it honest, and
+  # AR_PIN_EPOCHS=1 forces the tuned horizon if a specific comparison needs it.
+  CTX=1
+  if [ "${AR_PIN_EPOCHS:-0}" = "1" ]; then EP=1; else EP=0; fi
   # AR_REP_OFFSET gives further independent repeats of the same cell. Two repeats make a
   # range, not a spread, and the reliability test needs the spread: repeating the genomic
   # search moved its ensemble by 0.0299, four times the single-model sd, and whether that is
@@ -106,9 +110,18 @@ export AL_ONECYCLE_FULL=1
 # best models at 7-18M params and 240-360 epochs; none of those fits in 30 minutes, so a
 # 30-minute cap silently excludes the whole region where his winners live and the search
 # cannot find them however many draws it takes. Raised, and exposed so it can be swept.
+# The reference search used a 330-minute per-model limit. Ours was 30. Scale with D, since
+# a model at 300k is several times slower than the same model at 10k.
+case "$D" in
+  10000)  DEFAULT_MODEL_MIN=60;  DEFAULT_BUDGET_H=20 ;;
+  30000)  DEFAULT_MODEL_MIN=120; DEFAULT_BUDGET_H=24 ;;
+  100000) DEFAULT_MODEL_MIN=240; DEFAULT_BUDGET_H=36 ;;
+  300000) DEFAULT_MODEL_MIN=330; DEFAULT_BUDGET_H=48 ;;
+  *)      DEFAULT_MODEL_MIN=120; DEFAULT_BUDGET_H=24 ;;
+esac
 ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect
-      --budget_hours "${AR_BUDGET_HOURS:-20}"
-      --model_max_min "${AR_MODEL_MAX_MIN:-90}"
+      --budget_hours "${AR_BUDGET_HOURS:-$DEFAULT_BUDGET_H}"
+      --model_max_min "${AR_MODEL_MAX_MIN:-$DEFAULT_MODEL_MIN}"
       --max_params "${AR_MAX_PARAMS:-40000000}"
       --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz")
 if [ "$CTX" -eq 1 ]; then
