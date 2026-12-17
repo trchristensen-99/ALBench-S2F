@@ -102,6 +102,9 @@ def mcb(scores: dict[str, dict[int, float]], alpha: float = 0.05) -> dict:
     return out
 
 
+GROUP = "rule"
+
+
 def load_cells(root: str, pattern: str) -> dict[str, dict[int, float]]:
     """A cell is <composition>_<size>_<rule>_rep<R>; the strategy is the rule."""
     per = defaultdict(dict)
@@ -110,8 +113,18 @@ def load_cells(root: str, pattern: str) -> dict[str, dict[int, float]]:
         if "_rep" not in b:
             continue
         head, rep = b.rsplit("_rep", 1)
+        # Cell names are <composition>_<size>_<rule>, and compositions contain underscores
+        # (motif_shared_core), so splitting on "_" and taking a fixed slice merges distinct
+        # compositions into one group. Split on the SIZE field instead, which is the only
+        # all-digit token, and let --group pick which side names the strategy.
         parts = head.split("_")
-        rule = "_".join(parts[2:]) if len(parts) > 2 else head
+        size_i = next((i for i, t in enumerate(parts) if t.isdigit()), None)
+        if size_i is None:
+            comp, rule = head, head
+        else:
+            comp = "_".join(parts[:size_i])
+            rule = "_".join(parts[size_i + 1 :]) or "none"
+        key = comp if GROUP == "composition" else rule
         vals = []
         for m in glob.glob(f"{d}/**/*_meta.json", recursive=True):
             try:
@@ -127,7 +140,7 @@ def load_cells(root: str, pattern: str) -> dict[str, dict[int, float]]:
         if vals:
             # Members within one replicate are averaged FIRST: they are technical
             # replicates and must not be counted as independent runs.
-            per[rule][int(rep)] = float(np.mean(vals))
+            per[key][int(rep)] = float(np.mean(vals))
     return dict(per)
 
 
@@ -137,8 +150,15 @@ if __name__ == "__main__":
     ap.add_argument("--pattern", default="*_300000_*_rep*")
     ap.add_argument("--endpoint", default="ood")
     ap.add_argument("--alpha", type=float, default=0.05)
+    ap.add_argument(
+        "--group",
+        default="rule",
+        choices=("rule", "composition"),
+        help="which field names the strategy being compared",
+    )
     a = ap.parse_args()
     ENDPOINT = a.endpoint
+    GROUP = a.group
 
     sc = load_cells(a.root, a.pattern)
     sc = {s: v for s, v in sc.items() if len(v) >= 2}
