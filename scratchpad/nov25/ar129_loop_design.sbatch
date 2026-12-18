@@ -30,7 +30,11 @@
 #SBATCH --job-name=ar129
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
-#SBATCH --constraint=h100   # the ONLY script that needs it: a slower
+# GPU type is opt-in via AR_CONSTRAINT, not a header. As a header it overrode every
+# untyped submission -- jobs launched deliberately without a type still arrived with
+# Features=h100 and waited behind busy H100s while V100s sat free. With resume and
+# requeue a slower card costs continuations, not models, so it is no longer worth
+# waiting for one.
 # GPU fits fewer models into the same train-time budget, so the fixed
 # model count this arm depends on would become a comparison of N.
 #SBATCH --cpus-per-task=8
@@ -193,7 +197,7 @@ requeue_self() {
   echo "ar129: wall or preemption reached; resubmitting to continue from $OUT"
   /cm/shared/apps/slurm/current/bin/sbatch \
     --qos="${AR_QOS:-$SLURM_JOB_QOS}" --partition=gpuq --account=cshlsbs \
-    --gres=gpu:1 --constraint=h100 --exclude=bamgpu23 \
+    --gres=gpu:1 ${AR_CONSTRAINT:+--constraint=$AR_CONSTRAINT} --exclude=bamgpu23 \
     --time="${AR_TIME:-04:00:00}" --array="${SLURM_ARRAY_TASK_ID}" \
     --export=ALL,AR_D="$D" "$KOO/bin/ar129_loop_design.sbatch" || echo "ar129: resubmit failed"
 }
