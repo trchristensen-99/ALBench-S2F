@@ -192,8 +192,19 @@ def load_chr_train_pool(
     # A multicell-relabelled pool carries one column per condition instead of a single
     # oracle_labels vector. Stack them in a fixed, recorded order so column 0 means the same
     # condition in every run; a single-column pool is unchanged and stays 1-D.
-    if "oracle_labels" in z.files:
+    # label_pool_multicell.py KEEPS the original oracle_labels (K562) and ADDS hepg2_label
+    # beside it, so a pool can hold both at once. Taking oracle_labels whenever it exists
+    # would drop the second condition silently and train a single-output model that reported
+    # itself as multi-condition -- the worst shape of bug here, because it runs and the
+    # numbers look plausible. The test is whether a SECOND column exists, not whether
+    # oracle_labels does.
+    _extra = [c for c in ("hepg2_label", "sknsh_label", "cond_b_label") if c in z.files]
+    if "oracle_labels" in z.files and not _extra:
         labels = z["oracle_labels"]
+    elif "oracle_labels" in z.files:
+        _cols = ["oracle_labels"] + _extra
+        labels = np.stack([np.asarray(z[c], np.float32) for c in _cols], 1)
+        print(f"  multi-condition pool: {len(_cols)} columns {_cols} (column 0 = oracle_labels)")
     else:
         _cells = [
             c
