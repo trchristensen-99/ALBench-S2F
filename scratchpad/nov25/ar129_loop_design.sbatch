@@ -95,9 +95,26 @@ else
     0) ROUNDS=2;  PER=12 ;;   # breadth: two wide rounds
     1) ROUNDS=6;  PER=4  ;;   # iterate: more chances to build on what worked
     2) ROUNDS=12; PER=2  ;;   # iterate harder
+    # Any index past the named cells is a plain replicate of the standard shape rather than
+    # an unset ROUNDS. With set -u an undefined index killed the cell on an unbound
+    # variable AFTER the proposer check had already passed, which reads as a code fault.
+    *) ROUNDS=6;  PER=4  ;;
   esac
   TAG="shape_r${ROUNDS}x${PER}"
+  [ "$i" -ge 11 ] && TAG="var_i${i}"
 fi
+
+# Guidance style is a real axis of the loop and was not reachable from here, so a sweep over
+# it silently ran identical cells. Empty keeps whatever the loop defaults to.
+if [ -n "${AR_GUIDANCE:-}" ]; then
+  GUIDANCE_ARGS=(--guidance "$AR_GUIDANCE")
+  TAG="${TAG}_g${AR_GUIDANCE}"
+else
+  GUIDANCE_ARGS=()
+fi
+# A cell told to run without the CAMEO prior should say so in its name, or the control and
+# the treatment land in directories that cannot be told apart.
+[ "${AR_CONTEXT:-}" = "/dev/null" ] && TAG="${TAG}_noprior"
 
 # A one-cycle schedule only anneals at its END, so validation plateaus in the middle and
 # AL_PATIENCE (default 8) breaks out long before the schedule finishes. Without this, the
@@ -182,7 +199,7 @@ requeue_self() {
 }
 trap requeue_self USR1
 
-.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out_dir "$OUT" &
+.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" "${GUIDANCE_ARGS[@]}" --out_dir "$OUT" &
 LOOP_PID=$!
 wait $LOOP_PID
 RC=$?
