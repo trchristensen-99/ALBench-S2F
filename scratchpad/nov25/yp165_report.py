@@ -15,7 +15,15 @@ from pathlib import Path
 import numpy as np
 
 # One evaluation set per pair carries the decision; the others are reported but do not vote.
-PRIMARY = {"deboer": "test", "vaishnav": "random_shared"}
+#
+# For `vaishnav` -- the disjoint reading of the Vaishnav pair -- random_shared is the only set
+# that has a contrast at all, and it is a bad one: the complex and defined random test files
+# are normalised differently (sd ratio 0.66), so 80% of the variance of their difference is a
+# linear function of the LEVEL and is recovered by any model that predicts the level. A
+# two-epoch toy already scored r_diff 0.45 there, and one run scored -0.49. Read it with that
+# in mind; the honest contrast for this pair is the `vpair` test set, which is the exact join
+# of the two training files and carries 0.4% level leakage.
+PRIMARY = {"deboer": "test", "vpair": "test", "vaishnav": "random_shared"}
 COLS = [
     ("r_a", "r_A"),
     ("r_b", "r_B"),
