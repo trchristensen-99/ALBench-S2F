@@ -49,7 +49,9 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 def _atomic_savez(path: Path, **arrays) -> None:
     """np.savez to a tmp .npz then atomic-replace (see _atomic_write_text)."""
-    tmp = path.with_name(f"{path.stem}.tmp{os.getpid()}.npz")  # per-process name: parallel shards writing identical labels no longer collide
+    tmp = path.with_name(
+        f"{path.stem}.tmp{os.getpid()}.npz"
+    )  # per-process name: parallel shards writing identical labels no longer collide
     np.savez(tmp, **arrays)
     os.replace(tmp, path)
 
@@ -150,8 +152,10 @@ def load_chr_train_pool(
         z = np.load(cache_path, allow_pickle=True)
         fname = cache_path.name
         if "k562_cumulative" in str(cache_path):
-            _why = ("legacy per-size pool: sizes are independent draws, NOT prefixes of one another (genomic sizes also differ in label "
-                    "distribution). Use outputs/grid_pools/k562_nested (canonical) or k562_reps (independent replicates).")
+            _why = (
+                "legacy per-size pool: sizes are independent draws, NOT prefixes of one another (genomic sizes also differ in label "
+                "distribution). Use outputs/grid_pools/k562_nested (canonical) or k562_reps (independent replicates)."
+            )
             if os.environ.get("HP_REQUIRE_NESTED") == "1":
                 raise RuntimeError(f"{fname}: {_why}")
             print(f"  WARNING {fname}: {_why}", flush=True)
@@ -185,9 +189,30 @@ def load_chr_train_pool(
         fname = "chr_train_ref_only.npz" if ref_only else "chr_train_all_alleles.npz"
         z = np.load(CACHE / fname, allow_pickle=True)
     seqs = z["sequences"]
-    labels = z["oracle_labels"]
+    # A multicell-relabelled pool carries one column per condition instead of a single
+    # oracle_labels vector. Stack them in a fixed, recorded order so column 0 means the same
+    # condition in every run; a single-column pool is unchanged and stays 1-D.
+    if "oracle_labels" in z.files:
+        labels = z["oracle_labels"]
+    else:
+        _cells = [
+            c
+            for c in ("k562_label", "hepg2_label", "sknsh_label", "cond_a_label", "cond_b_label")
+            if c in z.files
+        ]
+        if not _cells:
+            raise SystemExit(
+                f"{fname}: no oracle_labels and no recognised per-condition label columns "
+                f"(found {sorted(z.files)})"
+            )
+        labels = np.stack([np.asarray(z[c], np.float32) for c in _cells], 1)
+        print(f"  multi-condition pool: {len(_cells)} columns {_cells}")
     n = len(seqs)
-    print(f"  Loaded {fname}: n={n:,}, μ={labels.mean():.3f} σ={labels.std():.3f}")
+    _nc = 1 if labels.ndim == 1 else labels.shape[1]
+    print(
+        f"  Loaded {fname}: n={n:,}, cols={_nc}, "
+        f"\u03bc={labels.mean():.3f} \u03c3={labels.std():.3f}"
+    )
 
     # Reserved-eval partition (fair R×A comparison): carve a canonical tail of the
     # pool — using a FIXED seed independent of data_seed — that the SEARCH never

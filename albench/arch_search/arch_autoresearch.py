@@ -1115,6 +1115,14 @@ def main():
 
     Xtr, ytr = _enc(tr_s), np.asarray(tr_y, np.float32)
     Xva, yva = _enc(va_s), np.asarray(va_y, np.float32)
+    # The pool decides how many conditions there are; --n_out only has to agree with it, so
+    # a mismatch is caught here rather than surfacing as a shape error inside training.
+    _cols = 1 if ytr.ndim == 1 else ytr.shape[1]
+    if int(getattr(args, "n_out", 1)) != _cols:
+        raise SystemExit(
+            f"--n_out {getattr(args, 'n_out', 1)} but the pool has {_cols} label column(s). "
+            f"Pass --n_out {_cols}, or point --reservoir_cache at a pool with the columns you want."
+        )
     Xte = _enc(te_s)
     Xsets = {k: _enc(v[0]) for k, v in tests.items()}
     labels = {"val_labels": yva, "test_oracle": te_oracle, "test_true": te_true}
