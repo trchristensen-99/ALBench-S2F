@@ -98,7 +98,7 @@ class EffBlock(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self):
+    def __init__(self, n_out: int = 1):
         super().__init__()
         widths = [64, 96, 128, 128, 128, 96, 64]
         self.stem = nn.Sequential(nn.Conv1d(4, widths[0], 7, padding=3, bias=False), nn.BatchNorm1d(widths[0]), nn.SiLU())
@@ -109,7 +109,7 @@ class Net(nn.Module):
             if i in (1, 3, 5):
                 blocks.append(nn.MaxPool1d(2))
         self.blocks = nn.Sequential(*blocks)
-        self.head = nn.Sequential(nn.Dropout(0.3), nn.Linear(c * 2, 64), nn.SiLU(), nn.Dropout(0.1), nn.Linear(64, 1))
+        self.head = nn.Sequential(nn.Dropout(0.3), nn.Linear(c * 2, 64), nn.SiLU(), nn.Dropout(0.1), nn.Linear(64, n_out))
 
     def forward(self, x):
         h = self.blocks(self.stem(x))
@@ -156,7 +156,7 @@ FULL_NOTE = (
     # Templated, not literal. With --flank_ctx the arrays are 200 + 2*F wide, and a note that
     # says 200 makes every full-control model that sizes anything off this number fail to
     # build -- which is discarded as a bad proposal rather than read as a broken prompt.
-    "trained model. Xtr/Xva are float32 arrays (N,4,{seq_len}) one-hot ACGT; ytr/yva are float32 (N,). You "
+    "trained model. Xtr/Xva are float32 arrays (N,4,{seq_len}) one-hot ACGT; ytr/yva are float32 {y_shape}. You "
     "MUST return within time_budget_s (~{max_min:.0f} min of GPU wall-clock here) — checkpoint your "
     "best and stop in time. Reverse-complement + random-shift augmentation are good defaults but now "
     "YOURS to include or not. If you omit train(), a default harness (muon/adamw, RC+shift) is used. "
@@ -509,7 +509,8 @@ def train_one(
         with torch.no_grad(), torch.autocast("cuda", dtype=amp_dt, enabled=amp_on):
             vp = torch.cat(
                 [
-                    (evm(Xva_t[i : i + 512]).squeeze() + evm(rc(Xva_t[i : i + 512])).squeeze()) / 2
+                    (evm(Xva_t[i : i + 512]).squeeze(-1) + evm(rc(Xva_t[i : i + 512])).squeeze(-1))
+                    / 2
                     for i in range(0, len(Xva_t), 512)
                 ]
             ).float()
@@ -769,9 +770,23 @@ OPEN_GUIDANCE = (
 
 def _round_note(args, rd, cap_min, lessons=()):
     """Per-round prompt note. Default (no --guidance) is byte-identical to the old behaviour."""
+    n_out = int(getattr(args, "n_out", 1))
     base = (FULL_NOTE if args.full_control else TRAIN_NOTE).format(
-        max_min=cap_min, max_params=args.max_params, seq_len=args.seq_len
+        max_min=cap_min,
+        max_params=args.max_params,
+        seq_len=args.seq_len,
+        y_shape=("(N,)" if n_out == 1 else f"(N,{n_out})"),
     )
+    if n_out > 1:
+        base += (
+            f"\n\nTHIS RUN PREDICTS {n_out} CONDITIONS AT ONCE. ytr/yva are (N,{n_out}) and your "
+            f"model must emit {n_out} values per sequence. The score is the mean Pearson r over "
+            f"the {n_out} columns AND the r of their DIFFERENCE, which is the harder quantity: a "
+            "model can predict both columns well and still predict their difference badly, "
+            "because the difference has far less variance than either column. Architectures "
+            "that share a trunk and branch late tend to do better on the difference than two "
+            "independent towers, since correlated errors cancel in the subtraction."
+        )
     if getattr(args, "wide", False):
         base += "\n\n" + (
             FLANK_NOTE_FIXED if getattr(args, "fixed_length", False) else FLANK_NOTE
@@ -881,6 +896,10 @@ def main():
     ap.add_argument("--per_round", type=int, default=4)
     ap.add_argument("--seq_len", type=int, default=200)
     ap.add_argument("--max_params", type=int, default=40_000_000)
+    # How many conditions the model predicts at once. 1 keeps every existing run
+    # byte-identical; 2 is the human K562/HepG2 or yeast two-condition case the
+    # study is actually designed around.
+    ap.add_argument("--n_out", type=int, default=1)
     ap.add_argument(
         "--base_cap_min", type=float, default=None
     )  # per-model cap, H100-equiv min (x2.5 on V100)
