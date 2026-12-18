@@ -36,6 +36,9 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G   # measured: peak 5.9G; H100 kept, the budget caps train time
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/ar129_%A_%a.log
+#SBATCH --open-mode=append
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@300
 set -euo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
 KOO=/grid/koo/home/christen/nov25_extra
@@ -119,7 +122,7 @@ case "$D" in
   300000) DEFAULT_MODEL_MIN=330; DEFAULT_BUDGET_H=48 ;;
   *)      DEFAULT_MODEL_MIN=120; DEFAULT_BUDGET_H=24 ;;
 esac
-ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect
+ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --resume
       --budget_hours "${AR_BUDGET_HOURS:-$DEFAULT_BUDGET_H}"
       --model_max_min "${AR_MODEL_MAX_MIN:-$DEFAULT_MODEL_MIN}"
       --max_params "${AR_MAX_PARAMS:-40000000}"
@@ -166,7 +169,25 @@ OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
 [ -f "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz" ] || {
   echo "ar129: no reservoir cache ${SEARCH_CORPUS:-genomic}_d${D}"; exit 1; }
-.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out_dir "$OUT"
+requeue_self() {
+  # Re-submit this cell with the same environment. The loop resumes from $OUT, so nothing
+  # trained so far is lost and the next slot continues the same search.
+  if [ "${AR_NO_REQUEUE:-0}" = "1" ]; then echo "ar129: requeue suppressed"; return; fi
+  echo "ar129: wall or preemption reached; resubmitting to continue from $OUT"
+  /cm/shared/apps/slurm/current/bin/sbatch \
+    --qos="${AR_QOS:-$SLURM_JOB_QOS}" --partition=gpuq --account=cshlsbs \
+    --gres=gpu:1 --constraint=h100 --exclude=bamgpu23 \
+    --time="${AR_TIME:-04:00:00}" --array="${SLURM_ARRAY_TASK_ID}" \
+    --export=ALL,AR_D="$D" "$KOO/bin/ar129_loop_design.sbatch" || echo "ar129: resubmit failed"
+}
+trap requeue_self USR1
+
+.venv/bin/python -m albench.arch_search.arch_autoresearch "${ARGS[@]}" --out_dir "$OUT" &
+LOOP_PID=$!
+wait $LOOP_PID
+RC=$?
+# A clean finish needs no continuation; a signal-killed or preempted run does.
+if [ $RC -ne 0 ]; then requeue_self; fi
 
 # Verify the two knobs actually bit, rather than trusting that passing a flag changed
 # anything -- which is precisely the failure this whole arm exists to undo.
