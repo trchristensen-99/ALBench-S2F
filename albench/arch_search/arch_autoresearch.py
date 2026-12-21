@@ -780,7 +780,11 @@ def _round_note(args, rd, cap_min, lessons=()):
     if n_out > 1:
         base += (
             f"\n\nTHIS RUN PREDICTS {n_out} CONDITIONS AT ONCE. ytr/yva are (N,{n_out}) and your "
-            f"model must emit {n_out} values per sequence. The score is the mean Pearson r over "
+            f"model MUST return shape (batch,{n_out}) -- not (batch,) and not (batch,1). The "
+            f"final layer has to be nn.Linear(..., {n_out}), and do NOT call .squeeze() on the "
+            f"output: a model that returns one column dies on a broadcast error against the "
+            f"(batch,{n_out}) target and its whole training run is wasted. The score is the mean "
+            f"Pearson r over "
             f"the {n_out} columns AND the r of their DIFFERENCE, which is the harder quantity: a "
             "model can predict both columns well and still predict their difference badly, "
             "because the difference has far less variance than either column. Architectures "
