@@ -51,7 +51,11 @@ export AL_MAX_PARAMS="${AR_MAX_PARAMS:-40000000}"
 export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
 export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp HP_ALLOW_UNSTAMPED=1
-export LLM_MODEL="${LLM_MODEL:-sonnet}"
+# The proposer writes the architectures, so its capability bounds the whole search. This
+# defaulted to sonnet while the reference searches on this task used Opus agents -- a
+# cheaper model guessing at designs is the one difference that affects every proposal in
+# every round, and it was never stated anywhere in the run metadata.
+export LLM_MODEL="${LLM_MODEL:-claude-opus-4-5}"
 # The proposer shells out to `claude`, which is not on a compute node's PATH. pa118 set
 # CLAUDE_BIN; the dispatcher prepends PATH. Set both, since which one is honoured depends on
 # the call path, and a miss costs a whole cell: the loop retries, fails identically each
@@ -234,7 +238,7 @@ fi
 [ "$D" != "10000" ] && TAG="${TAG}_d${D}"
 [ "${AR_NOUT:-1}" != "1" ] && TAG="${TAG}_n${AR_NOUT}"
 OUT="$KOO/outputs/ar129/$TAG"
-echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
+echo "ar129 $TAG: model=$LLM_MODEL ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
 [ -f "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz" ] || {
   echo "ar129: no reservoir cache ${SEARCH_CORPUS:-genomic}_d${D}"; exit 1; }
 requeue_self() {
