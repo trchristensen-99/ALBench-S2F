@@ -70,6 +70,15 @@ def main() -> None:
     ap.add_argument("--task", type=int, default=-1)
     ap.add_argument("--smoke", type=int, default=0)
     ap.add_argument(
+        "--epochs",
+        type=int,
+        default=300,
+        help="OneCycle length. 300 is the tuned 300k recipe, measured on a 1.3M LegNet; a 10.8M "
+        "model cannot finish 300 epochs inside any sane wall clock, and a OneCycle cut off "
+        "part-way never anneals, so the weights kept are from a high-LR phase. Set this so the "
+        "schedule COMPLETES, and hold it identical across every architecture in the arm.",
+    )
+    ap.add_argument(
         "--with_legnet",
         action="store_true",
         help="also train the tuned LegNet here, as an in-arm control for the harness",
@@ -90,7 +99,7 @@ def main() -> None:
         "lr": 0.01,
         "weight_decay": 0.05,
         "batch_size": 1024,
-        "epochs": args.smoke or 300,
+        "epochs": args.smoke or args.epochs,
         "lr_schedule": "onecycle",
     }
     # The wrapper shifts the window over REAL plasmid bases, so the tensor-level shift inside
@@ -224,6 +233,14 @@ def main() -> None:
                 "plain MSE, manifold mixup forced off; CAMEO's published scores use a "
                 "student-t/heteroscedastic loss with mixup (and VAT for the pair-pool model), "
                 "so this is the architecture on our data, not their pipeline"
+            ),
+            "epoch_budget_note": (
+                f"OneCycle over {tc['epochs']} epochs. The tuned 300k recipe is 300, measured on "
+                "a 1.3M LegNet; these models are up to 10.8M and cannot complete 300 epochs in "
+                "any sane wall clock. The budget is held IDENTICAL across every architecture in "
+                "this arm so the comparison between them is clean, and --with_legnet trains the "
+                "reference at the same budget. A number here is therefore comparable within the "
+                "arm, and comparable to the A1 table only with this caveat stated."
             ),
             "harness": {
                 "AL_RC_MODE": "aug",
