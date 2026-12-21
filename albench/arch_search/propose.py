@@ -125,6 +125,44 @@ TIERS: dict[str, tuple[str, ...]] = {
 }
 
 
+ELITE_HEADER = """\
+THE BEST ARCHITECTURES SO FAR, IN FULL. This is the source that was actually trained and
+scored, not a description of it. You may copy from it, and you are expected to."""
+
+# The reference searches on this task (CAMEO gosai2024-mpra-evoloop-opus2, 297 scored trials)
+# never improved on an idea written from scratch: all 26 `new_approach` runs classified as
+# `worse` or `no_change`, while every one of the top 20 is 4-12 single-change edits deep from
+# a seed. Our loop proposes 1,594 distinct ideas across 1,611 models -- it is 100% new
+# approaches and 0% refinement, which is the half of their search that produced the gains.
+MOVE_BUDGET = """\
+MOVE BUDGET. Of your {n} proposals, {k} must be an EDIT of one architecture printed in full
+above: keep its code and change ONE thing (a block type, a width, a depth, the pooling, the
+readout, where the downsampling happens), so that the result has one attributable cause.
+The remaining {j} may be new designs. An edit that only rescales widths is not one change,
+it is a size sweep; prefer a change of mechanism at the same size.
+
+Head EVERY proposal with two extra lines, before ### IDEA:
+### PARENT: <the id in brackets, e.g. M03, or NEW for a fresh design>
+### CHANGE: <the single thing you changed, or "new design">
+A proposal whose PARENT line names an id must differ from that parent in exactly the one
+thing its CHANGE line states."""
+
+
+def _elite_block(tried: list[dict], ids: dict[int, str], k: int) -> list[str]:
+    """Full source of the k best scoring architectures, so an edit can be a real edit."""
+    out = [""]
+    out.append(ELITE_HEADER)
+    for h in sorted(tried, key=lambda h: -(h.get("score") or -9))[:k]:
+        if not h.get("source"):
+            continue
+        out.append(
+            f"\n----- [{ids[id(h)]}]  validation r = {h.get('score', float('nan')):.4f}  "
+            f"{h.get('n_params', 0):,} params  -- {h.get('idea', '')[:70]}"
+        )
+        out.append("```python\n" + str(h["source"]).strip() + "\n```")
+    return out
+
+
 def build_arch_prompt(
     n: int,
     history: list[dict],
@@ -135,8 +173,17 @@ def build_arch_prompt(
     max_fwd_ms: float = 400.0,
     note: str | None = None,
     context: str | None = None,
+    elites: int = 0,
+    local_share: float = 0.0,
+    cap_min: float = 0.0,
 ) -> tuple[str, str]:
-    """-> (system, user). `history` entries: {idea, layers, n_params, score, ok, reason}."""
+    """-> (system, user). `history` entries: {idea, layers, n_params, score, ok, reason}.
+
+    ``elites`` > 0 prints that many of the best architectures as source and asks for
+    ``local_share`` of the proposals to be single-change edits of one of them. Both default
+    to off: every result so far was produced by the prompt without them, and a search that
+    silently changed shape mid-run could not be compared with those.
+    """
     sys_p = SYSTEM.format(n=n)
     parts = [TASK.format(D=D)]
     tier = context or os.environ.get("AL_ARCH_CONTEXT", "none")
@@ -147,15 +194,29 @@ def build_arch_prompt(
 
     tried = [h for h in history if h.get("ok")]
     failed = [h for h in history if not h.get("ok")]
+    ranked = sorted(tried, key=lambda h: -(h.get("score") or -9))
+    ids = {id(h): f"M{i + 1:02d}" for i, h in enumerate(ranked)}
     if tried:
         parts.append("\nARCHITECTURES ALREADY TRIED (validation Pearson r, higher is better):")
-        for h in sorted(tried, key=lambda h: -(h.get("score") or -9))[:18]:
+        for h in ranked[:18]:
             ts = h.get("train_s")
-            tcol = f"  {ts:>4.0f}s" if ts else ""
+            if elites and cap_min > 0:
+                # Seconds against a cap quoted in minutes is why every proposal so far has
+                # finished in a twentieth of its budget: 230s does not read as "4 of 120
+                # minutes". Measured at D=30k: median 8 min used of a 120 min cap.
+                mins = (ts or 0) / 60.0
+                tcol = f"  {mins:>5.1f}/{cap_min:.0f}min ({mins / cap_min * 100:>2.0f}%)"
+                ecol = f"  {h.get('epochs', '?')!s:>4}ep"
+            else:
+                tcol = f"  {ts:>4.0f}s" if ts else ""
+                ecol = ""
+            tag = f"[{ids[id(h)]}] " if elites else ""
             parts.append(
-                f"  r={h.get('score', float('nan')):.4f}  "
-                f"{h.get('n_params', 0):>9,}p{tcol}  {h.get('idea', '')[:66]}"
+                f"  {tag}r={h.get('score', float('nan')):.4f}  "
+                f"{h.get('n_params', 0):>9,}p{tcol}{ecol}  {h.get('idea', '')[:66]}"
             )
+        if elites:
+            parts.extend(_elite_block(tried, ids, elites))
     if failed:
         parts.append("\nPROPOSALS THAT WERE DISCARDED (do not repeat these mistakes):")
         for h in failed[:8]:
@@ -167,6 +228,9 @@ def build_arch_prompt(
                 parts.append(
                     "    the code that failed, first lines:\n" + textwrap.indent(head, "      ")
                 )
+    if elites and tried:
+        k = max(1, min(n, round(n * local_share)))
+        parts.append("\n" + MOVE_BUDGET.format(n=n, k=k, j=n - k))
     if note:
         parts.append(f"\nNOTE: {note}")
     parts.append(f"\nPropose {n} architectures now.")
@@ -176,6 +240,8 @@ def build_arch_prompt(
 _BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 _IDEA = re.compile(r"###\s*IDEA:\s*(.+)")
 _WHY = re.compile(r"###\s*WHY:\s*(.+)")
+_PARENT = re.compile(r"###\s*PARENT:\s*(.+)")
+_CHANGE = re.compile(r"###\s*CHANGE:\s*(.+)")
 
 
 def parse_proposals(text: str) -> list[dict]:
@@ -189,11 +255,24 @@ def parse_proposals(text: str) -> list[dict]:
     blocks = _BLOCK.findall(text)
     ideas = _IDEA.findall(text)
     whys = _WHY.findall(text)
+    # PARENT/CHANGE are matched by POSITION, not by index: they are optional, so one
+    # proposal that omits them would shift every later proposal's parent onto the wrong
+    # architecture -- an attribution error that looks exactly like a result.
+    spans = [(m.start(), m.end()) for m in _BLOCK.finditer(text)]
+
+    def _in(rx, lo, hi):
+        """The last match strictly between the previous code block and this one, if any."""
+        hit = [m.group(1).strip() for m in rx.finditer(text) if lo <= m.start() < hi]
+        return hit[-1] if hit else ""
+
     for i, src in enumerate(blocks):
+        lo = spans[i - 1][1] if i else 0
         out.append(
             {
                 "idea": (ideas[i].strip() if i < len(ideas) else f"unnamed proposal {i + 1}"),
                 "why": (whys[i].strip() if i < len(whys) else ""),
+                "parent": _in(_PARENT, lo, spans[i][0]),
+                "change": _in(_CHANGE, lo, spans[i][0]),
                 "source": src.strip(),
             }
         )

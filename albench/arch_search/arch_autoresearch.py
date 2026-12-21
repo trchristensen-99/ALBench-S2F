@@ -319,6 +319,23 @@ def sample_train(spec):
             "epochs": int(_ep),
             "lr_schedule": _sch,
         }
+    if os.environ.get("AL_RECIPE_MODE") == "fixed":
+        # One recipe for every proposal that does not state its own. The default path below
+        # draws lr over a 10x range and weight decay over a 1000x range PER MODEL, so eight
+        # proposals in a round differ in architecture AND in recipe and the architecture
+        # cannot be read off the scores: measured at D=30k, the within-round spread of
+        # validation r is ~0.04, several times the 0.008 seed noise. The reference search
+        # ran 151 of its 154 recipes at one setting and moved the recipe only as a
+        # deliberate, separately-labelled move.
+        return {
+            "optimizer": spec.get("optimizer", "muon"),
+            "lr": float(spec.get("lr", 2e-3)),
+            "weight_decay": float(spec.get("weight_decay", 1e-4)),
+            "batch_size": int(spec.get("batch_size", 256)),
+            "epochs": int(spec.get("epochs", 80)),
+            "lr_schedule": spec.get("lr_schedule", "onecycle"),
+            "ema_decay": float(spec.get("ema_decay", 0.0)),
+        }
     if (
         os.environ.get("AL_RECIPE_MODE") == "harness"
     ):  # the harness assigns the recipe: Muon with a small spread around the settings that every recipe study found equivalent
@@ -1027,6 +1044,20 @@ def main():
         default=-1,
         help="+-shift of the training window with --flank_ctx (default 10); -1 = off",
     )
+    ap.add_argument(
+        "--elites",
+        type=int,
+        default=0,
+        help="print this many of the best architectures as SOURCE and ask for single-change "
+        "edits of them (0 = off, the shape every earlier result was produced with)",
+    )
+    ap.add_argument(
+        "--local_share",
+        type=str,
+        default="0.25:0.60",
+        help="with --elites: fraction of each round's proposals that must be edits of an "
+        "elite, as start:end over the model budget (the reference search anneals 25%% -> 60%%)",
+    )
     args = ap.parse_args()
 
     from scaling_hp_search import (
@@ -1247,6 +1278,10 @@ def main():
                     "n_params": m.get("n_params"),
                     "val": m.get("val_pearson"),
                     "train_s": m.get("train_time_sec"),
+                    "epochs": m.get("epochs_trained"),
+                    # A requeued cell that lost the sources would stop being able to make an
+                    # edit move halfway through, which is where the edits matter most.
+                    "source": m.get("source"),
                 }
             )
         if rows:
@@ -1286,6 +1321,11 @@ def main():
             budget_hit = True
             break
         try:
+            # The share of edit-moves rises with the budget spent, as the reference search's
+            # phase schedule does (25% local early, 60% late): early rounds have nothing
+            # worth refining, late rounds have no time for a design to be refined at all.
+            _s0, _s1 = (float(x) for x in str(args.local_share).split(":"))
+            _frac = min(1.0, midx / max(1, target))
             sys_p, user = build_arch_prompt(
                 args.per_round,
                 history,
@@ -1293,6 +1333,9 @@ def main():
                 D=args.D,
                 max_params=args.max_params,
                 note=_round_note(args, rd, cap_min, lessons),
+                elites=args.elites,
+                local_share=_s0 + (_s1 - _s0) * _frac,
+                cap_min=cap_min,
             )
             if rd in (start_rd, args.phase_split):
                 _atomic_write_text(
@@ -1454,6 +1497,10 @@ def main():
                 "round": rd,
                 "idea": p["idea"],
                 "why": p.get("why", ""),
+                # What this design was edited FROM and what single thing changed. Without
+                # them a search is a bag of unrelated models and no gain can be attributed.
+                "parent": p.get("parent", ""),
+                "change": p.get("change", ""),
                 "n_params": verdict.n_params,
                 "train_config": tc,
                 "seed": seed,  # torch.manual_seed above; a CAMEO run entry must carry it
@@ -1490,6 +1537,10 @@ def main():
                     "n_params": verdict.n_params,
                     "val": vr,
                     "train_s": time.time() - t0,
+                    "epochs": info.get("epochs_trained"),
+                    # Only read back when --elites prints the leaders in full; carried
+                    # always so a resumed run can print them too.
+                    "source": p["source"],
                 }
             )
             midx += 1

@@ -170,6 +170,16 @@ ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --resume
       --context_file "${AR_CONTEXT:-$KOO/bin/cameo_digest.txt}"
       --reservoir_cache "${AR_POOL:-$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz}"
       --n_out "${AR_NOUT:-1}")
+# REFINEMENT. Default 0 = the shape every earlier cell ran, so the archive stays comparable.
+# AR_ELITES=2 prints the two best architectures as SOURCE and asks for a rising share of the
+# proposals to be single-change edits of one of them. Measured reason: across 1,611 models
+# this loop proposed 1,594 distinct ideas -- it never refines anything, while in the
+# reference search every one of the top 20 is 4-12 single edits deep from a seed and not one
+# of its 26 from-scratch designs ever improved on its parent.
+if [ "${AR_ELITES:-0}" != "0" ]; then
+  ARGS+=(--elites "$AR_ELITES" --local_share "${AR_LOCAL_SHARE:-0.25:0.60}")
+  TAG="${TAG}_el${AR_ELITES}"
+fi
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
   # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
@@ -192,6 +202,10 @@ if [ "$EP" -eq 1 ]; then
 else
   unset AL_RECIPE_MODE || true
 fi
+# AL_RECIPE_MODE=fixed pins ONE harness recipe for every proposal that does not state its
+# own, so a round's eight scores differ by architecture and not by a fresh lr/wd/batch draw.
+# It must come after the EP block above, which unsets AL_RECIPE_MODE on the proposer arm.
+[ "${AR_RECIPE:-}" = "fixed" ] && { export AL_RECIPE_MODE=fixed; TAG="${TAG}_rfixed"; }
 
 # AL_EMA is read by the loop's trainer and the averaged weights are what validation, early
 # stopping and the saved best state all use -- so an EMA arm costs nothing to add. It goes in
