@@ -52,9 +52,11 @@ def load_metas(d: str, pattern: str) -> list[dict]:
 
 
 def fmt(x, w=7, p=4) -> str:
-    return (
-        "   n/a " if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:{w}.{p}f}"
-    )
+    # The placeholder has to honour the requested width, or a 2-head row (which has no third
+    # cell) shifts every column after it and the table reads as if the numbers were different.
+    if x is None or (isinstance(x, float) and not np.isfinite(x)):
+        return f"{'n/a':>{w}}"
+    return f"{x:{w}.{p}f}"
 
 
 def oracle_column(d: str, three_way: str | None) -> None:
@@ -248,6 +250,14 @@ def filter_effect(d: str, data: str) -> None:
     for (k, h, s), v in sorted(usable.items()):
         pf = np.load(Path(d) / f"{v[True]['name']}.npz")["all_test_pred"]
         pu = np.load(Path(d) / f"{v[False]['name']}.npz")["all_test_pred"]
+        # A length mismatch means the predictions and the labels came from different test
+        # splits, which would silently compare two populations; say so instead of broadcasting.
+        if len(pf) != len(k562) or len(pu) != len(k562):
+            print(
+                f"{k:26s} SKIPPED: predictions are {len(pf)}/{len(pu)} rows but "
+                f"{Path(data).name} test_y is {len(k562)} -- different test splits"
+            )
+            continue
         for sname, mask in strata.items():
             a, b = pear(pf[:, 0], k562, mask), pear(pu[:, 0], k562, mask)
             print(f"{k:26s} {sname:22s}{fmt(a, 9)}{fmt(b, 11)}{fmt(a - b, 8)}")
