@@ -167,8 +167,19 @@ FULL_NOTE = (
 
 
 def pear(a, b):
-    a = np.asarray(a, float) - np.mean(a)
-    b = np.asarray(b, float) - np.mean(b)
+    """Pearson r, averaged over columns when the run predicts several conditions.
+
+    With a multi-condition run both arrays are (N, C). Flattening them would correlate
+    condition 0 of one against condition 1 of the other wherever the rows interleave, and
+    centring on a single global mean would subtract one cell's offset from the other. The
+    per-column mean is the only reduction that means what the single-condition case meant.
+    """
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    if a.ndim == 2 and b.ndim == 2 and a.shape == b.shape and a.shape[1] > 1:
+        return float(np.mean([pear(a[:, j], b[:, j]) for j in range(a.shape[1])]))
+    a = a.ravel() - np.mean(a)
+    b = b.ravel() - np.mean(b)
     d = (a * a).sum() ** 0.5 * (b * b).sum() ** 0.5
     return float((a * b).sum() / d) if d > 0 else 0.0
 
@@ -604,7 +615,13 @@ def predict_rc(model, X):  # RC-averaged prediction
     with torch.no_grad():
         for i in range(0, len(X), 512):
             xb = torch.from_numpy(X[i : i + 512]).to(dev)
-            p = (model(xb).squeeze() + model(rc(xb)).squeeze()) / 2
+            # squeeze() with no argument also collapses a (1,C) final batch into (C,),
+            # which then fails to concatenate with the (512,C) blocks before it. Dropping
+            # only a trailing singleton is correct for one output and for several.
+            _a, _b = model(xb), model(rc(xb))
+            if _a.ndim == 2 and _a.shape[-1] == 1:
+                _a, _b = _a.squeeze(-1), _b.squeeze(-1)
+            p = (_a + _b) / 2
             out.append(p.cpu().numpy())
     return np.concatenate(out)
 
