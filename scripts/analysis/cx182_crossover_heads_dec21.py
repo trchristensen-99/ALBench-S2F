@@ -383,12 +383,17 @@ def main() -> None:
             continue
         if a.heads == 2 and ep_all != ep_pair:
             raise SystemExit("2-head run: the two selection rules must pick the same epoch")
+        if state_pair is None:
+            # Only reachable if the pair mean was never finite while the all-head mean was;
+            # fall back rather than crash, and say so in the artefact.
+            state_pair, ep_pair = state_all, ep_all
+            stopped = (stopped or "") + " [pair checkpoint fell back to the all-head checkpoint]"
 
         report: dict = {}
         preds: dict = {}
         for sel, st in (("all", state_all), ("pair", state_pair)):
             model.load_state_dict(st)
-            for key, x, yy in (("val", va_x, va_y), ("test", te_x, te_y), ("testall", ta_x, None)):
+            for key, x in (("val", va_x), ("test", te_x), ("testall", ta_x)):
                 f_, r_ = predict(x, rc=False), predict(x, rc=True)
                 preds[f"{sel}_{key}_pred"] = ((f_ + r_) / 2).astype(np.float32)
             p = preds[f"{sel}_test_pred"]
