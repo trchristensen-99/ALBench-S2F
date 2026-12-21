@@ -212,6 +212,7 @@ def build_and_check(
     max_fwd_ms: float = 8000.0,
     batch: int = 8,
     class_name: str = "Net",
+    n_out: int = 1,
 ) -> tuple[object, Verdict]:
     """Static-check, exec in a restricted namespace, then instantiate and probe.
 
@@ -279,10 +280,15 @@ def build_and_check(
     except Exception as e:
         return None, Verdict(False, f"forward failed: {type(e).__name__}: {e}", n_params=n_params)
 
-    y = y.squeeze()
-    if y.shape != (batch,):
+    # squeeze() with no argument also collapses a (1,C) batch, so it cannot be used to
+    # normalise a multi-output model; squeeze(-1) removes only a trailing singleton.
+    want = (batch,) if n_out == 1 else (batch, n_out)
+    y = y.squeeze(-1) if n_out == 1 and y.ndim == 2 and y.shape[-1] == 1 else y
+    if n_out == 1 and y.ndim > 1:
+        y = y.squeeze()
+    if tuple(y.shape) != want:
         return None, Verdict(
-            False, f"wrong output shape {tuple(y.shape)}, expected ({batch},)", n_params=n_params
+            False, f"wrong output shape {tuple(y.shape)}, expected {want}", n_params=n_params
         )
     if not torch.isfinite(y).all():
         return None, Verdict(False, "forward produced non-finite output", n_params=n_params)
@@ -296,7 +302,8 @@ def build_and_check(
     # a model that ignores its input would score like a constant predictor and
     # quietly pollute the ensemble, so require the output to actually move
     with torch.no_grad():
-        y2 = model(torch.randn(batch, n_channels, seq_len)).squeeze()
+        _y2 = model(torch.randn(batch, n_channels, seq_len))
+        y2 = _y2.squeeze() if n_out == 1 else _y2
     # relative to the output scale: freshly initialised networks with a small head (the published LegNet's init std is 0.001) have outputs of 1e-4 or less, and an absolute tolerance
     # rejected the same source for some seeds and accepted it for others (audit F2)
     scale = max(float(y.detach().abs().max()), float(y2.detach().abs().max()), 1e-30)
@@ -311,14 +318,15 @@ def build_and_check(
     model.train()
     try:
         xb = torch.randn(max(2, batch * 2), n_channels, seq_len)
-        ob = model(xb).squeeze()
+        _ob = model(xb)
+        ob = _ob.squeeze() if n_out == 1 else _ob
         if ob.shape[0] != xb.shape[0]:
             return None, Verdict(
                 False,
                 f"train-mode output batch {tuple(ob.shape)} != {xb.shape[0]}",
                 n_params=n_params,
             )
-        (((ob - torch.randn(ob.shape[0])) ** 2).mean()).backward()
+        (((ob - torch.randn(*ob.shape)) ** 2).mean()).backward()
     except Exception as e:
         return None, Verdict(
             False, f"train-step probe failed: {type(e).__name__}: {e}", n_params=n_params

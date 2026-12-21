@@ -1299,7 +1299,10 @@ def main():
         print(f"  [round {rd}] {len(props)} proposals", flush=True)
         for pi, p in enumerate(props):
             model, verdict = build_and_check(
-                p["source"], seq_len=args.seq_len, max_params=args.max_params
+                p["source"],
+                seq_len=args.seq_len,
+                max_params=args.max_params,
+                n_out=int(getattr(args, "n_out", 1)),
             )
             if model is None:
                 history.append({"idea": p["idea"], "ok": False, "reason": verdict.reason})
