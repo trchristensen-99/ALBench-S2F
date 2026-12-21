@@ -141,6 +141,21 @@ fi
 # 800-epoch arm would be truncated -- the exact handicap this arm exists to remove. Set for
 # BOTH arms so the only difference between them is the epoch count.
 export AL_ONECYCLE_FULL=1
+# THE REVERSE-COMPLEMENT PROTOCOL. train_one defaults to AL_RC_MODE=consistency (train on the
+# average of the forward and reverse-complement losses, two forward passes). docs/
+# LEGNET_VS_LOOP_AND_NEXT_ARMS.md measured that against the oracle's and the bank's protocol
+# (AL_RC_MODE=aug: flip half the samples, one pass) with the same LegNet and recipe at 30k:
+# genomic r 0.8416 against 0.8736, OOD 0.338 against 0.387. The loop arms that switched it on
+# (rr40, lv40) moved the 30-model stack from 0.8744 to 0.8865 and every best single model
+# above 0.871. No ar129 cell sets it, so every cell in this archive carries that handicap.
+# Not defaulted ON only because a running cell resumes into the same directory and would then
+# hold models trained two ways; set AR_RC=aug on every NEW cell.
+if [ -n "${AR_RC:-}" ]; then
+  export AL_RC_MODE="$AR_RC"
+  TAG="${TAG}_rc${AR_RC}"
+else
+  echo "ar129: WARNING AL_RC_MODE unset -> the RC-consistency loss, measured at -0.032 genomic r on the LegNet at 30k. Set AR_RC=aug for new cells."
+fi
 # pa118 hit the per-model wall-clock cap on 4% of its models at 200 bp; the context arm is
 # 240 bp and correspondingly slower, so the cap is raised to keep it from binding on one arm
 # and not the other.
