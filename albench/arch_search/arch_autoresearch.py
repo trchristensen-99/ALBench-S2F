@@ -788,6 +788,19 @@ OPEN_GUIDANCE = (
 def _round_note(args, rd, cap_min, lessons=()):
     """Per-round prompt note. Default (no --guidance) is byte-identical to the old behaviour."""
     n_out = int(getattr(args, "n_out", 1))
+    # Measured at D=30k: 326 models, median 450k params trained in 364 s against a 120-min
+    # cap, and NOT ONE hit the cap. The reference searches on this task converge at a median
+    # of 3.1M params and up to 9.7M. The loop is not being throttled -- it is proposing
+    # models an order of magnitude too small and leaving ~95% of its budget unused, which is
+    # the likeliest single cause of the 0.03-0.05 gap to the tuned reference.
+    size_push = (
+        "\n\nSIZE AND BUDGET. Models on this task that reach the best scores run 3M-10M "
+        "parameters and train for 70-120 epochs. Recent proposals here have averaged under "
+        "500k parameters and finished in a twentieth of the time allowed, so the budget is "
+        "NOT the constraint -- capacity is. Propose wider and deeper than feels necessary; "
+        "a model that uses most of its time budget is the intent, not a risk."
+    )
+
     base = (FULL_NOTE if args.full_control else TRAIN_NOTE).format(
         max_min=cap_min,
         max_params=args.max_params,
@@ -817,6 +830,7 @@ def _round_note(args, rd, cap_min, lessons=()):
         ctx = (
             open(args.context_file).read().strip()
         )  # pre-built cross-D hand-off (see scripts/analysis/make_ladder_context.py)
+    base += size_push
     sp = _style_parts(args, lessons)
     if args.guidance not in ("known_good", "minimal", "open"):
         return "\n\n".join(([ctx] if ctx else []) + sp + [base])
