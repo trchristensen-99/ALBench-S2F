@@ -103,6 +103,11 @@ if [ "$i" -lt 8 ]; then
   # real decides whether a 0.01 difference between corpora is measurable at all.
   REP=$(( (i % 2) + 1 + ${AR_REP_OFFSET:-0} ))
   ROUNDS=3; PER=8
+  # One proposer call returns PER proposals, so the LLM quota scales with ROUNDS while the
+  # model count scales with ROUNDS x PER. When the quota is the binding constraint -- which
+  # it has been, not GPUs -- raising PER buys models for free. AR_PER/AR_ROUNDS make that
+  # settable without editing the cell table.
+  PER="${AR_PER:-$PER}"; ROUNDS="${AR_ROUNDS:-$ROUNDS}"
   TAG="ctx${CTX}_ep${EP}_rep${REP}"
 else
   CTX=1; EP=1; REP=1
