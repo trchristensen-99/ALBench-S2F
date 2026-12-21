@@ -57,7 +57,18 @@ export LLM_MODEL="${LLM_MODEL:-sonnet}"
 # the call path, and a miss costs a whole cell: the loop retries, fails identically each
 # round, and aborts after the data is already loaded.
 export PATH="/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
-export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude
+# Which ACCOUNT the proposer spends from. Running many cells at once exhausts one
+# account's session limit and every cell then dies on "the CLI did not answer -- You've hit
+# your session limit", which looks like a code fault in sacct but is a quota. AR_ACCOUNT=cshl
+# points this cell at the second account's config dir, so a wave of cells can be split
+# across both instead of racing for one.
+if [ "${AR_ACCOUNT:-lab}" = "cshl" ]; then
+  export CLAUDE_BIN=/grid/koo/home/christen/bin_claude_cshl
+  export CLAUDE_CONFIG_DIR=/grid/koo/home/christen/.claude_cshl
+  export PATH="/grid/koo/home/christen:$PATH"
+else
+  export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude
+fi
 command -v claude >/dev/null || { echo "ar129: claude CLI not on PATH"; exit 1; }
 mkdir -p "$KOO/logs" "$KOO/outputs/ar129" /tmp/$USER/mpl /tmp/$USER/tmp
 
@@ -65,7 +76,7 @@ mkdir -p "$KOO/logs" "$KOO/outputs/ar129" /tmp/$USER/mpl /tmp/$USER/tmp
 # come after the mkdir above: an earlier version wrote its probe into a directory that did
 # not exist yet and reported "the CLI did not answer".
 AUTH=/tmp/$USER/tmp/ar129_auth.txt
-echo "Reply with the word OK." | timeout 180 claude -p --model "$LLM_MODEL" >"$AUTH" 2>&1 \
+echo "Reply with the word OK." | timeout 180 "$CLAUDE_BIN" -p --model "$LLM_MODEL" >"$AUTH" 2>&1 \
   || { echo "ar129: the CLI did not answer -- $(tail -2 "$AUTH" 2>/dev/null)"; exit 1; }
 echo "ar129: proposer reachable ($(tr -d '\n' <"$AUTH" | cut -c1-40))"
 
@@ -152,7 +163,8 @@ ARGS=(--rounds "$ROUNDS" --per_round "$PER" --D "$D" --style reflect --resume
       # leaderboard that hides them invites repeats. The proposer starts from what is known
       # instead of rediscovering it; the file names the database for anything deeper.
       --context_file "${AR_CONTEXT:-$KOO/bin/cameo_digest.txt}"
-      --reservoir_cache "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz")
+      --reservoir_cache "${AR_POOL:-$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz}"
+      --n_out "${AR_NOUT:-1}")
 if [ "$CTX" -eq 1 ]; then
   # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
   # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
@@ -186,6 +198,7 @@ if [ -n "${SEARCH_CORPUS:-}" ] && [ "${SEARCH_CORPUS}" != "genomic" ]; then
   TAG="${TAG}_on-${SEARCH_CORPUS}"
 fi
 [ "$D" != "10000" ] && TAG="${TAG}_d${D}"
+[ "${AR_NOUT:-1}" != "1" ] && TAG="${TAG}_n${AR_NOUT}"
 OUT="$KOO/outputs/ar129/$TAG"
 echo "ar129 $TAG: ctx=$CTX ep=$EP rounds=${ROUNDS}x${PER} recipe=${AL_RECIPE_MODE:-proposer}"
 [ -f "$REPO/outputs/grid_pools/k562_nested/${SEARCH_CORPUS:-genomic}_d${D}.npz" ] || {
