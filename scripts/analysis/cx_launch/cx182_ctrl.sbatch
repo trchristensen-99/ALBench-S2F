@@ -5,6 +5,9 @@
 #SBATCH --qos=slow_nice
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=h100
+# bamgpu23 advertises gpu:h100:4 but hands concurrent jobs the same busy device:
+# it silently killed all 24 tasks of arm c1 (job 4609161) and 10 of mine.
+#SBATCH --exclude=bamgpu23
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=120G
 #SBATCH --time=16:00:00

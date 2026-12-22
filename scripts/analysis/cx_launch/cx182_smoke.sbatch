@@ -2,12 +2,11 @@
 #SBATCH --job-name=cx182_smoke
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
-#SBATCH --qos=slow_nice
-#SBATCH --constraint=h100
+#SBATCH --qos=fast
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=120G
-#SBATCH --time=03:00:00
+#SBATCH --time=01:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/cx182_smoke_%j.log
 set -euo pipefail
 cd /grid/wsbs/home_norepl/christen/ALBench-S2F
