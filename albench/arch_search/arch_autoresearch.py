@@ -1023,6 +1023,15 @@ def main():
     # study is actually designed around.
     ap.add_argument("--n_out", type=int, default=1)
     ap.add_argument(
+        "--requeue",
+        action="store_true",
+        help="stop-and-reload: checkpoint every epoch and, on SIGUSR1 (slow_nice "
+        "preemption or an approaching wall limit, via sbatch --signal=B:USR1@300), pause "
+        "the model at the next epoch boundary and `scontrol requeue` the job. --resume "
+        "already rebuilt the history from out_dir, but the model being trained when the "
+        "job was evicted was lost and started over; this keeps it.",
+    )
+    ap.add_argument(
         "--strict_cap",
         action="store_true",
         help="honour --base_cap_min below the measured requirement; truncated models are "
@@ -1169,6 +1178,38 @@ def main():
         f"full_control={args.full_control}",
         flush=True,
     )
+
+    # Stop-and-reload. The handler only sets a flag: the one safe place to stop is between
+    # epochs, where train_one has just written its checkpoint. See orchestration/dispatcher,
+    # which emits --signal=B:USR1@300 and the forwarding trap for commands that opt in.
+    _pause_now = {"flag": False}
+    if args.requeue:
+        import signal as _signal
+
+        def _on_usr1(_sig, _frm):
+            _pause_now["flag"] = True
+            print("  [USR1] pausing at the next epoch boundary and requeueing", flush=True)
+
+        _signal.signal(_signal.SIGUSR1, _on_usr1)
+
+    def _requeue_self() -> None:
+        jid = os.environ.get("SLURM_JOB_ID")
+        if not jid:
+            print("  [requeue] no SLURM_JOB_ID; exiting so a scheduler can resubmit", flush=True)
+            return
+        import shutil
+        import subprocess
+
+        # `scontrol` is not on every node's default PATH; the cluster keeps it under
+        # /cm/shared/apps/slurm/current/bin, and a requeue that silently did nothing would
+        # end the job exactly as the eviction would have.
+        exe = shutil.which("scontrol") or "/cm/shared/apps/slurm/current/bin/scontrol"
+        rc = subprocess.run([exe, "requeue", jid], check=False).returncode
+        if rc != 0:
+            print(f"  [requeue] {exe} requeue {jid} failed (rc={rc})", flush=True)
+            return
+        print(f"  [requeue] job {jid} requeued; checkpoints kept", flush=True)
+
     tr_s, tr_y, va_s, va_y = load_chr_train_pool(
         args.D,
         ref_only=True,
@@ -1514,8 +1555,25 @@ def main():
                         tfn, model, Xtr, ytr, Xva, yva, cap_min * 60
                     )
                 else:
+                    _ckpt = (
+                        os.path.join(args.out_dir, "ckpt", f"r{rd:02d}_arch_{midx:02d}")
+                        if args.requeue
+                        else None
+                    )
+                    if _ckpt:
+                        os.makedirs(_ckpt, exist_ok=True)
                     model, info, used = train_one(
-                        _wrap(model), Xtr, ytr, Xva, yva, tc, max_sec=cap_min * 60
+                        _wrap(model),
+                        Xtr,
+                        ytr,
+                        Xva,
+                        yva,
+                        tc,
+                        max_sec=cap_min * 60,
+                        ckpt_dir=_ckpt,
+                        on_epoch=(lambda _ep, _v, _b: "pause" if _pause_now["flag"] else None)
+                        if args.requeue
+                        else None,
                     )
             except Exception as e:
                 history.append(
@@ -1534,6 +1592,17 @@ def main():
                 )
                 print(f"    train-err: {type(e).__name__}: {str(e)[:60]}", flush=True)
                 continue
+            if info.get("paused"):
+                # Not a failure and not a result: the checkpoint holds this model's state,
+                # so it is not recorded, not counted as failed, and the requeued job picks
+                # it up at the epoch it stopped on.
+                print(
+                    f"    PAUSED at epoch {info.get('epochs_trained')}; checkpoint kept, "
+                    "requeueing",
+                    flush=True,
+                )
+                _requeue_self()
+                return
             if model is None:
                 history.append(
                     {"idea": p["idea"], "ok": False, "reason": info.get("error", "fail")}
@@ -1680,6 +1749,10 @@ def main():
             _atomic_write_text(
                 Path(args.out_dir) / f"{mid}_meta.json", json.dumps(meta, indent=2, default=str)
             )
+            if args.requeue:  # the model is on disk; its resume state is now dead weight
+                import shutil as _sh
+
+                _sh.rmtree(os.path.join(args.out_dir, "ckpt", mid), ignore_errors=True)
             _depth[mid] = meta["lineage_depth"]
             history.append(
                 {

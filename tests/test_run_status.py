@@ -167,3 +167,38 @@ def test_a_generous_cap_is_left_alone():
     said = []
     got = per_model_cap_min(10_000, "NVIDIA H100 NVL", 10_000.0, log=lambda *a, **k: said.append(a))
     assert got == pytest.approx(10_000.0) and not said
+
+
+# --- stop-and-reload: the sbatch side ------------------------------------------------
+
+
+def test_the_requeue_signal_is_emitted_only_for_commands_that_handle_it():
+    """SIGUSR1's default disposition is Term.
+
+    Sending it to a trainer with no handler would KILL jobs that today simply run to the
+    wall limit, so the signal and its forwarding trap are opt-in, keyed on the command
+    having asked for --requeue.
+    """
+    import orchestration.dispatcher as d
+
+    gpu = sorted(d.BUDGET)[0][1]
+    opted_in = d.sbatch_text(
+        {
+            "name": "a",
+            "cmd": "python -m orchestration.menu_retrain --D 30000 --requeue",
+            "out_dir": "o",
+        },
+        "slow_nice",
+        gpu,
+    )
+    plain = d.sbatch_text(
+        {"name": "b", "cmd": "python -m orchestration.menu_retrain --D 30000", "out_dir": "o"},
+        "slow_nice",
+        gpu,
+    )
+    assert "--signal=B:USR1@300" in opted_in and "trap " in opted_in
+    assert 'kill -USR1 "$CHILD"' in opted_in
+    # `wait` returns as soon as the trap runs, so a single wait would exit while the
+    # trainer was still checkpointing.
+    assert 'while kill -0 "$CHILD"' in opted_in
+    assert "USR1" not in plain and "trap " not in plain

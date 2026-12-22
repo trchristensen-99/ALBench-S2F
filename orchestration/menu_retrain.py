@@ -365,9 +365,17 @@ def main() -> None:
         if not jid:
             print("  [requeue] no SLURM_JOB_ID; exiting so a scheduler can resubmit", flush=True)
             return
+        import shutil
         import subprocess
 
-        subprocess.run(["scontrol", "requeue", jid], check=False)
+        # `scontrol` is not on every node's default PATH; the cluster keeps it under
+        # /cm/shared/apps/slurm/current/bin, and a requeue that silently did nothing would
+        # end the job exactly as the eviction would have.
+        exe = shutil.which("scontrol") or "/cm/shared/apps/slurm/current/bin/scontrol"
+        rc = subprocess.run([exe, "requeue", jid], check=False).returncode
+        if rc != 0:
+            print(f"  [requeue] {exe} requeue {jid} failed (rc={rc})", flush=True)
+            return
         print(f"  [requeue] job {jid} requeued; checkpoints kept under {out / 'ckpt'}", flush=True)
 
     tr_s, tr_y, va_s, va_y = load_chr_train_pool(

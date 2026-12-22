@@ -75,6 +75,13 @@ def test_a_paused_run_continues_and_lands_where_an_uninterrupted_one_lands(tmp_p
     __import__("os").makedirs(d, exist_ok=True)
     _, first, _ = _run(ckpt=d, on_epoch=lambda ep, *_: "pause" if ep == 2 else None)
     assert first.get("paused") is True and first["epochs_trained"] == 3
+    # A pause must speak the shared stopping vocabulary, or a requeued model reads
+    # downstream as one that simply stopped (albench/core/run_status.py).
+    from albench.core.run_status import PAUSED, stop_fields
+
+    assert first["stop_reason"] == PAUSED
+    f = stop_fields(first, elapsed_s=1.0, cap_s=600.0)
+    assert f["stop_reason"] == PAUSED and f["converged"] is False and f["cap_hit"] is False
 
     _, second, _ = _run(ckpt=d)
     assert second.get("paused") is not True
