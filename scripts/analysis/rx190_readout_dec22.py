@@ -221,6 +221,42 @@ def main() -> None:
                 )
             print(f"    best set: {r['best_set']}")
 
+    # ---- what the rule actually bought ----
+    # On a mixture pool a selection rule is also a composition choice: the rule reweights the
+    # component reservoirs, and this project has repeatedly found composition to be a larger
+    # lever than the rule label suggests. Reading the realised shares off the `source` column
+    # says whether two rules differ because they rank differently or because they ended up
+    # buying different reservoirs.
+    comp: dict[str, dict[str, float]] = {}
+    for sf in sorted(glob.glob(f"{a.sel}/sel_rx190_*.npz")):
+        m = re.match(r"sel_rx190_(.+)_(random|epistemic|badge\w*)_rep(\d+)_n", os.path.basename(sf))
+        if not m:
+            continue
+        z = np.load(sf, allow_pickle=True)
+        if "source" not in z.files:
+            continue
+        src = np.asarray(z["source"], dtype=object)[-100_000:]
+        u, c = np.unique(src.astype(str), return_counts=True)
+        comp[f"{m.group(1)}/{m.group(2)}/rep{m.group(3)}"] = dict(zip(u, (c / c.sum()).round(4)))
+    if comp:
+        names = sorted({k for v in comp.values() for k in v})
+        print(
+            f"\n{'=' * 104}\nRealised composition of the acquired 100,000 (share by source reservoir)\n{'=' * 104}"
+        )
+        print(f"{'arm':<34}", end="")
+        for n in names:
+            print(f"{n[:13]:>15}", end="")
+        print()
+        agg: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for k, v in comp.items():
+            res, rule, _ = k.split("/")
+            agg[(res, rule)].append(v)
+        for (res, rule), vs in sorted(agg.items()):
+            print(f"{res + ' / ' + rule:<34}", end="")
+            for n in names:
+                print(f"{np.mean([v.get(n, 0.0) for v in vs]):>15.3f}", end="")
+            print()
+
     # ---- acquisition cost ----
     print(
         f"\n{'=' * 104}\nAcquisition cost per 100,000 selected (one 300,000-candidate pool)\n{'=' * 104}"
