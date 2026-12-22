@@ -92,6 +92,9 @@ def main() -> None:
     ap.add_argument(
         "--limit", type=int, default=0, help="smoke only: cap the number of training rows"
     )
+    ap.add_argument(
+        "--no_panel", action="store_true", help="skip the 18-set oracle_v3 evaluation panel"
+    )
     a = ap.parse_args()
     sys.path.insert(0, a.repo)
 
@@ -296,6 +299,33 @@ def main() -> None:
         report["test_r_K562_oracle_labels"] = pear(
             preds["test_pred"][:, 0], np.asarray(z["test_oracle_k562"], np.float64)
         )
+
+    # The study's standard 18-set panel, scored here rather than afterwards because this
+    # script saves predictions and not weights: a set left out now cannot be recovered
+    # without retraining. The panel is K562 oracle_v3 labels, so only the K562 head is read;
+    # it is the comparable column for every other student in this project. A missing panel
+    # must not lose a 3-hour run, so it degrades to a warning.
+    panel_r = {}
+    if not a.no_panel:
+        try:
+            sys.path.insert(0, a.repo)
+            from experiments.scaling_hp_search import load_all_test_sets
+
+            for sname, (pseqs, plab) in sorted(load_all_test_sets().items()):
+                px = torch.from_numpy(wide_onehot_fast([str(s) for s in pseqs], F)).to(dev)
+                pf, pr = predict(px, rc=False), predict(px, rc=True)
+                preds[f"test_pred_{sname}"] = ((pf + pr) / 2).astype(np.float32)
+                preds[f"oracle_{sname}"] = np.asarray(plab, np.float32)
+                panel_r[sname] = pear(preds[f"test_pred_{sname}"][:, 0], plab)
+                del px
+            report["panel_r_K562"] = panel_r
+            print(
+                "  panel: " + " ".join(f"{k} {v:.4f}" for k, v in sorted(panel_r.items())),
+                flush=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - the panel is a bonus, the run is not
+            report["panel_error"] = f"{type(exc).__name__}: {exc}"
+            print(f"  PANEL SKIPPED: {report['panel_error']}", flush=True)
 
     meta = {
         "arm": "mc180_legnet_multicell_real",

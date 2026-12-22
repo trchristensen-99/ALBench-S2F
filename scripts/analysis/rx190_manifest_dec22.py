@@ -118,13 +118,22 @@ def main() -> None:
         for c in rows:
             src = c["reuse"] or (c["lab"] if not c["pool_prelabelled"] else c["sel"])
             f.write(f"{c['tag']}\t{src}\t{c['data']}\t{c['reservoir']}\t{c['rule']}\t{c['rep']}\n")
+    base_data = "/grid/koo/home/christen/nov25_extra/outputs/mc180/mc180_data.npz"
     with open(out / "rx190_train.tsv", "w") as f:
         for c in rows:
             # One member per replicate: MCB averages members within a replicate first, so a
             # second member buys far less than a second replicate would.
             f.write(f"{c['tag']}\t{c['data']}\t{c['out_dir']}\t{190_000 + c['rep']}\n")
+        # The 639k base, retrained here only because the six members trained on Dec 21
+        # predate the evaluation panel and this script saves predictions, not weights, so
+        # their panel columns cannot be recovered without a rerun. These three carry the
+        # panel; the Dec 21 six remain the better estimate of the base on chr7/13.
+        # They are NOT an MCB arm: seeds are not independent draws, and treating them as
+        # replicates would halve the error bar the comparison is judged against.
+        for rep in REPS:
+            f.write(f"base_none_rep{rep}\t{base_data}\t{RX}/models/base_none\t{190_100 + rep}\n")
 
-    print(f"cells {len(rows)} | select {len(sel)} | label {len(lab)} | train {len(rows)}")
+    print(f"cells {len(rows)} | select {len(sel)} | label {len(lab)} | train {len(rows) + 3}")
     for name in ("select", "label", "build", "train"):
         p = out / f"rx190_{name}.tsv"
         print(f"  {p}  ({sum(1 for _ in open(p))} tasks)")
