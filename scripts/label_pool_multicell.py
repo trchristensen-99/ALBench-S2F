@@ -1,4 +1,5 @@
-"""Label sequences with the K562 AND HepG2 oracle_v3 ensembles, plus their difference.
+"""Label sequences with the K562, HepG2 and SK-N-SH oracle_v3 ensembles, plus the K562-HepG2
+difference.
 
 Why this exists: the end application is cell-type SPECIFICITY, so every pool and evaluation
 set needs a K562 label, a HepG2 label and a differential (K562 - HepG2), all produced by
@@ -40,9 +41,11 @@ Usage::
     python scripts/label_pool_multicell.py relabel-eval --outdir D          # the 18 eval sets
     python scripts/label_pool_multicell.py relabel-reps --outdir D          # 30k replicate pools
     python scripts/label_pool_multicell.py status                           # oracle readiness
+    python scripts/label_pool_multicell.py label ... --cells k562,hepg2,sknsh   # all three
 
-Output keys (SNV pairs get `ref_`/`alt_` prefixes plus `*_delta`): `{k562,hepg2}_label`,
-`diff_label` (= k562 - hepg2), `{k562,hepg2}_ens|std|folds|source`, `diff_ens`, `pool_first_idx`,
+Output keys (SNV pairs get `ref_`/`alt_` prefixes plus `*_delta`): `{k562,hepg2,sknsh}_label`,
+`diff_label` (= k562 - hepg2, written only when exactly K562 and HepG2 are asked for),
+`{k562,hepg2,sknsh}_ens|std|folds|source`, `diff_ens`, `pool_first_idx`,
 `pool_fold_mask`, `provenance` (JSON). `source`: 0 ensemble, 1 OOF test-fold, 2 OOF val-fold,
 3 in-pool but no clean fold (leaky ensemble fallback), 4 pool row unseen by this cell's oracle.
 """
@@ -70,10 +73,16 @@ N_FOLDS = 10
 POOLMAP = REPO / "data" / "k562" / "oracle_poolmap_v2.npy"
 BATTERY = REPO / "data" / "k562" / "test_sets_ag_s2_chrsplit"
 
-# Oracle ensembles, keyed by cell. Overridable per call (--k562-dir / --hepg2-dir).
+# Oracle ensembles, keyed by cell. Overridable per call (--<cell>-dir).
+# SK-N-SH joined on 2026-12-22 (arm ox191) under the same fold map and recipe as the other
+# two, which is what lets a three-cell row be read as one measurement rather than three. It
+# differs in one respect, recorded here because it changes how its `source` codes read: its
+# training map drops the 52,299 pool rows whose replicate lfcSE exceeds 1 in any cell, so a
+# dropped row is out-of-sample for ALL ten folds, not just for its own.
 DEFAULT_ORACLES = {
     "k562": REPO / "outputs" / "oracle_v3" / "s2",
     "hepg2": REPO / "outputs" / "oracle_v3_hepg2" / "s2",
+    "sknsh": REPO / "outputs" / "oracle_v3_sknsh" / "s2",
 }
 # The earlier HepG2 oracle trained on ref+alt only (no designed rows). Provisional stand-in.
 PARTIAL_HEPG2 = REPO / "outputs" / "oracle_hepg2_v3" / "s2"
@@ -376,8 +385,7 @@ def _corr(a, b) -> float:
 def label_files(
     jobs: list[tuple[Path, str, Path]],
     cells=("k562", "hepg2"),
-    k562_dir: Path | None = None,
-    hepg2_dir: Path | None = None,
+    oracle_dirs: dict[str, Path] | None = None,
     pad_mode: str = "legacy",
     chunk: int = 128,
     overwrite: bool = False,
@@ -387,10 +395,7 @@ def label_files(
     """jobs = [(input_npz, mode, output_npz)]. All sequences of all jobs are deduplicated and
     scored once per (cell, fold), so model loading is amortised over the whole batch."""
     t0 = time.time()
-    dirs = {
-        "k562": k562_dir or DEFAULT_ORACLES["k562"],
-        "hepg2": hepg2_dir or DEFAULT_ORACLES["hepg2"],
-    }
+    dirs = {c: (oracle_dirs or {}).get(c) or DEFAULT_ORACLES[c] for c in cells}
     info = {c: oracle_info(Path(dirs[c])) for c in cells}
     if debug_folds:  # smoke tests only: score a subset of folds; stamped into the provenance
         for c in cells:
@@ -547,24 +552,24 @@ def main() -> int:
     ap.add_argument("--outdir", type=Path, default=None)
     ap.add_argument("--mode", choices=["ensemble", "oof"], default="ensemble")
     ap.add_argument("--pad-mode", choices=["legacy", "context"], default="legacy")
-    ap.add_argument("--cells", default="k562,hepg2")
-    ap.add_argument("--k562-dir", type=Path, default=None)
-    ap.add_argument("--hepg2-dir", type=Path, default=None)
+    ap.add_argument("--cells", default="k562,hepg2", help=f"any of {','.join(DEFAULT_ORACLES)}")
+    for _c in DEFAULT_ORACLES:
+        ap.add_argument(f"--{_c}-dir", type=Path, default=None)
     ap.add_argument("--chunk", type=int, default=int(os.environ.get("AG_ORACLE_CHUNK", "128")))
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--max-files", type=int, default=None, help="debug: first N files only")
     ap.add_argument("--debug-folds", default=None, help="debug: comma list of folds to score")
     a = ap.parse_args()
+    oracle_dirs = {c: getattr(a, f"{c}_dir") for c in DEFAULT_ORACLES}
 
     if a.cmd == "status":
         # Readiness + the per-fold held-out Pearson table (a fold counts once checkpoint AND
-        # test_metrics.json exist). Pass --hepg2-dir to inspect another ensemble.
-        dirs = {
-            "k562": a.k562_dir or DEFAULT_ORACLES["k562"],
-            "hepg2": a.hepg2_dir or DEFAULT_ORACLES["hepg2"],
-        }
+        # test_metrics.json exist). Pass --<cell>-dir to inspect another ensemble. Every
+        # configured cell is shown, not a fixed pair: a half-built ensemble has to be visible
+        # here, because that is the only place its readiness is ever checked.
         infos = {}
-        for c, d in dirs.items():
+        for c in DEFAULT_ORACLES:
+            d = oracle_dirs.get(c) or DEFAULT_ORACLES[c]
             try:
                 infos[c] = oracle_info(Path(d), need_all=False)
                 i = infos[c]
@@ -572,13 +577,15 @@ def main() -> int:
                       f"mean test r={i['mean_test_pearson']}")  # fmt: skip
             except Exception as e:
                 print(f"{c}: {d}: {e}")
-        if len(infos) == 2:
-            print("fold  k562_test_r  hepg2_test_r  hepg2_n_test  hepg2_best_epoch")
+        if infos:
+            cols = list(infos)
+            print("fold  " + "  ".join(f"{c}_test_r" for c in cols))
             for k in range(N_FOLDS):
-                kr, hr = infos["k562"]["per_fold"].get(k), infos["hepg2"]["per_fold"].get(k)
-                print(f"{k:>4}  {kr['test_pearson'] if kr else float('nan'):>11.4f}  "
-                      f"{hr['test_pearson'] if hr else float('nan'):>12.4f}  "
-                      f"{hr['test_n'] if hr else 0:>12}  {hr['best_epoch'] if hr else '-':>16}")  # fmt: skip
+                cells_r = [infos[c]["per_fold"].get(k) for c in cols]
+                print(f"{k:>4}  " + "  ".join(
+                    f"{(m['test_pearson'] if m else float('nan')):>{len(c) + 7}.4f}"
+                    for c, m in zip(cols, cells_r)
+                ))  # fmt: skip
         return 0
 
     if a.outdir is None:
@@ -599,8 +606,7 @@ def main() -> int:
     label_files(
         jobs,
         tuple(a.cells.split(",")),
-        a.k562_dir,
-        a.hepg2_dir,
+        oracle_dirs,
         a.pad_mode,
         a.chunk,
         a.overwrite,
