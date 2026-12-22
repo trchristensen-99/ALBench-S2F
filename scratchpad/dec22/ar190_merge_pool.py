@@ -110,3 +110,37 @@ tmp = OUT.with_suffix(".npz.tmp")
 np.savez_compressed(tmp, **out)
 tmp.replace(OUT)
 print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.1f} MB)")
+
+# The single-condition 600k pool, and the reason it has to exist.
+#
+# chr_train_all_alleles.npz carries an oracle_labels column that is NOT the one the archive
+# searched on. Measured by joining on sequence: the K562 ensemble recomputed here reproduces
+# grid_pools/k562_nested/genomic_d300000.npz exactly -- r = 1.000000, mean|diff| = 0.0000 over
+# the 76,574 rows they share -- while that same stamped pool disagrees with the corpus's
+# stored column at r = 0.9645, mean|diff| = 0.2035 over all 300,000 shared rows. The corpus
+# file predates the oracle_v3 checkpoints by four months and carries no oracle_id, so the
+# stamp guard that exists for exactly this never fired (HP_ALLOW_UNSTAMPED).
+#
+# Training the 600k cells on that column would have put them on a different target from every
+# cell they are to be compared with, and nothing in their output would have said so: the runs
+# succeed and the numbers look ordinary. So the single-condition pool is written here from the
+# recomputed oracle_v3 ensemble, stamped, and the cells point at it.
+SINGLE = D / "chr_train_all_alleles.v3.npz"
+single = {
+    "sequences": seqs,
+    "oracle_labels": out["k562_label"].astype(np.float32),
+    "real_labels": out["real_labels"],
+    "legacy_oracle_labels": out["oracle_labels"],
+    "oracle_id": np.asarray("oracle_v3"),
+    "strategy": np.asarray("chr_train_all_alleles"),
+    "seed": np.asarray(0),
+    "provenance": out["provenance"],
+}
+tmp = SINGLE.with_suffix(".npz.tmp")
+np.savez_compressed(tmp, **single)
+tmp.replace(SINGLE)
+print(
+    f"wrote {SINGLE} ({SINGLE.stat().st_size / 1e6:.1f} MB); oracle_labels is the "
+    f"oracle_v3 ensemble, the corpus's own column is kept as legacy_oracle_labels "
+    f"(they agree at r={checks['k562_vs_stored_oracle_labels']['pearson']:.4f})"
+)

@@ -62,9 +62,16 @@ cd "$REPO"
 export PYTHONPATH="$PWD:$PWD/experiments" ALBENCH_REPO="$REPO"
 export ALBENCH_EVAL_MULTICELL="$KOO/eval_multicell"
 export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp
-# chr_train_all_alleles.npz predates the oracle_id stamp; its labels are oracle_v3 (it is the
-# file every oracle_v3 pool was sliced from). Nothing else in this cell is unstamped.
-export HP_ALLOW_UNSTAMPED=1
+# No HP_ALLOW_UNSTAMPED. The obvious pool here is the raw corpus cache
+# outputs/chr_split_cache/chr_train_all_alleles.npz, which carries no oracle_id, so the stamp
+# guard has to be switched off to use it -- and the guard is right. Joining on sequence: the
+# oracle_v3 K562 ensemble reproduces the stamped grid_pools/k562_nested/genomic_d300000.npz
+# EXACTLY (r = 1.000000, mean|diff| = 0.0000 over their 76,574 shared rows), while that same
+# stamped pool disagrees with the raw corpus's stored column at r = 0.9645, mean|diff| =
+# 0.2035 over all 300,000 shared rows. The corpus file predates the oracle_v3 checkpoints by
+# four months. Training here on its column would put every 600k cell on a target no other cell
+# in the project uses, with nothing in the output to say so. ar190_merge_pool.py writes a
+# re-scored, stamped pool instead and that is what these cells read.
 export LLM_MODEL="${LLM_MODEL:-claude-opus-4-5}"
 export PATH="/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
 if [ "${AR_ACCOUNT:-lab}" = "cshl" ]; then
@@ -133,7 +140,7 @@ esac
 [ -n "${AR_GUIDANCE:-}" ] && { GUID="$AR_GUIDANCE"; TAG="${TAG}_g${GUID}"; }
 
 NOUT="${AR_NOUT:-1}"
-POOL="${AR_POOL:-$REPO/outputs/chr_split_cache/chr_train_all_alleles.npz}"
+POOL="${AR_POOL:-$KOO/pools_multicell/ar190_600k/chr_train_all_alleles.v3.npz}"
 [ -f "$POOL" ] || { echo "ar190: no pool at $POOL"; exit 1; }
 [ "$NOUT" != "1" ] && TAG="${TAG}_n${NOUT}"
 TAG="${TAG}_d${D}"
