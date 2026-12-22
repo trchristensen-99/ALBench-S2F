@@ -28,7 +28,7 @@ import logging
 
 import numpy as np
 
-from albench.acquisition.base import AcquisitionFunction
+from albench.acquisition.base import AcquisitionFunction, posterior_samples
 from albench.model import SequenceModel
 
 logger = logging.getLogger(__name__)
@@ -168,20 +168,10 @@ class BatchBALDAcquisition(AcquisitionFunction):
     def _gather_samples(self, student: SequenceModel, candidates: list[str]) -> np.ndarray:
         """Collect prediction samples, shape ``(T, N)``.
 
-        Tries ensemble members first, then falls back to repeated
-        ``student.uncertainty()``-style calls via ``student.predict()``.
+        Delegates to :func:`albench.acquisition.base.posterior_samples`, which resolves
+        the student's members under every name this repo uses and REFUSES a posterior
+        whose samples do not move. This used to duck-type on ``_predict_member`` alone
+        and so fell through to deterministic MC sampling on the study's own bank; see
+        that function for what it cost.
         """
-        # Try ensemble path (duck-type check)
-        if hasattr(student, "models") and hasattr(student, "_predict_member"):
-            preds = []
-            for m in student.models:  # type: ignore[attr-defined]
-                preds.append(student._predict_member(m, candidates))  # type: ignore[attr-defined]
-            return np.stack(preds, axis=0)
-
-        # Fallback: use predict() repeatedly (assumes dropout is active)
-        # For deterministic models this will just repeat the same prediction,
-        # in which case the method degrades to plain uncertainty ranking.
-        preds = []
-        for _ in range(self.n_mc_samples):
-            preds.append(student.predict(candidates))
-        return np.stack(preds, axis=0)
+        return posterior_samples(student, candidates, self.n_mc_samples)

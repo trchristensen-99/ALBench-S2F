@@ -35,7 +35,7 @@ import logging
 import numpy as np
 
 from albench.acquisition.badge import kmeanspp
-from albench.acquisition.base import AcquisitionFunction
+from albench.acquisition.base import AcquisitionFunction, posterior_samples
 from albench.model import SequenceModel
 
 logger = logging.getLogger(__name__)
@@ -90,19 +90,14 @@ def samples_to_probs(samples: np.ndarray, edges: np.ndarray) -> np.ndarray:
 
 
 def gather_samples(student: SequenceModel, candidates: list[str], n_mc: int) -> np.ndarray:
-    """Posterior samples, shape (T, N). Ensemble members first, else MC dropout."""
-    models = getattr(student, "models", None)
-    if models and hasattr(student, "_predict_member"):
-        return np.stack([student._predict_member(m, candidates) for m in models], axis=0)
-    preds = [np.asarray(student.predict(candidates), dtype=float) for _ in range(n_mc)]
-    out = np.stack(preds, axis=0)
-    if np.allclose(out, out[0]):
-        raise ValueError(
-            "Posterior samples are identical across passes, so epistemic uncertainty "
-            "is zero and both binned methods reduce to random selection. The student "
-            "needs active dropout or an ensemble."
-        )
-    return out
+    """Posterior samples, shape (T, N). Ensemble members first, else MC dropout.
+
+    Kept as a thin alias so the binned rules and BatchBALD cannot resolve a student
+    differently: this file already refused an identical-sample posterior while
+    ``batchbald.py`` only warned, and the two also disagreed about which attribute
+    names count as "this student has members". One resolver, in ``base``.
+    """
+    return posterior_samples(student, candidates, n_mc)
 
 
 class BinnedBADGEAcquisition(AcquisitionFunction):

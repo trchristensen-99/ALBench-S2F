@@ -199,7 +199,7 @@ def test_binned_methods_reject_a_deterministic_student():
 
     same = np.tile(np.arange(30, dtype=float), (8, 1))
     s = SampleStudent(same)
-    with pytest.raises(ValueError, match="identical across passes"):
+    with pytest.raises(ValueError, match="samples are identical"):
         gather_samples(s, [f"s{i}" for i in range(30)], 8)
     with pytest.raises(ValueError):
         BinnedBADGEAcquisition(seed=0).select(s, [f"s{i}" for i in range(30)], 4)
@@ -332,9 +332,7 @@ def test_activity_normalised_prefers_excess_not_activity() -> None:
 
     st = TrendStub()
     picked = set(
-        ActivityNormalisedUncertaintyAcquisition(n_bins=20).select(
-            st, ["A" * 200] * n, 20
-        ).tolist()
+        ActivityNormalisedUncertaintyAcquisition(n_bins=20).select(st, ["A" * 200] * n, 20).tolist()
     )
     # the low-activity spikes must be found; a raw-uncertainty rule would pick the
     # high-activity tail instead and miss every one of them

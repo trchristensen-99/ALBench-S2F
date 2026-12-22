@@ -30,6 +30,7 @@ import os
 
 import numpy as np
 
+from albench.arch_search.harness_standard import FLANK_CTX
 from albench.model import SequenceModel
 
 ARCH = dict(
@@ -41,7 +42,11 @@ ARCH = dict(
     pool_sizes=[2, 2, 2, 2],
     resize_factor=4,
 )
-FLANK_CTX = 20
+# FLANK_CTX comes from harness_standard, which AGENTS.md names as the ONE place the
+# input standard is edited. It used to be re-declared here as a literal 20, so a sweep
+# that moved the standard would have left this scorer building the old window: LegNet
+# ends in adaptive_avg_pool1d, so a wrong input length does not raise, it just pools a
+# different span and returns plausible numbers for a model trained on another one.
 
 
 def _bench_common():

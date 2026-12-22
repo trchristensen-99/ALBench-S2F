@@ -113,6 +113,23 @@ class BADGEAcquisition(AcquisitionFunction):
             )
             return epi
         ale = np.asarray(student.aleatoric_uncertainty(candidates), dtype=float)
+        # A CONSTANT denominator is not a ratio: dividing by it rescales every weight by
+        # the same number, which k-means++ is invariant to, so mode='ratio' is then
+        # exactly mode='epistemic'. That is the live case, not a hypothetical --
+        # LegNetBank.aleatoric_uncertainty() returns ones, because students here are
+        # trained on oracle PREDICTIONS and those carry no replicate-derived error term.
+        # The whole epistemic/aleatoric argument in this module's docstring is therefore
+        # inert in every run made so far, and a result reported as "BADGE's fusion" is
+        # really BADGE weighted by epistemic uncertainty alone. Say so where it happens.
+        if ale.size and float(np.nanstd(ale)) <= 0.0:
+            logger.warning(
+                "%s reports a CONSTANT aleatoric uncertainty (%.3g), so the "
+                "epistemic/aleatoric ratio is a rescaling and mode='ratio' is "
+                "identical to mode='epistemic'. Report it as epistemic weighting, not "
+                "as a fusion.",
+                type(student).__name__,
+                float(ale.flat[0]),
+            )
         return epi / np.maximum(ale, self.eps)
 
     def select(
