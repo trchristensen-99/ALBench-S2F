@@ -107,3 +107,36 @@ def test_batchbald_on_a_real_ensemble_is_informative_and_not_random():
 def test_multi_output_is_refused_rather_than_ravelled():
     with pytest.raises(ValueError, match=r"\(T, N"):
         posterior_samples(MultiOutputBank(), CANDS, n_mc=4)
+
+
+def test_coverage_profile_accounts_for_every_selected_sequence():
+    """``realised_per_stratum_`` is the claim "this corpus covers the range", so it has
+    to describe the batch that was actually selected.
+
+    It used to record only the FIRST fill pass. When strata are uneven -- ties in
+    predicted activity collapse a quantile edge -- most of the batch comes from the
+    second, redistributing pass, and those picks were not counted: a 600-sequence batch
+    reported 120 and printed zero for 8 of 10 strata, while 80% of it had in fact gone
+    to the two strata that still had candidates.
+    """
+    from albench.acquisition.coverage import ActivityCoverageAcquisition
+
+    rng = np.random.default_rng(0)
+    act = np.concatenate([np.zeros(1800), rng.normal(5, 0.3, 200)])
+
+    class Skewed:
+        separates_uncertainty = True
+
+        def predict(self, c):
+            return act[: len(c)]
+
+        def uncertainty(self, c):
+            return rng.random(len(c))
+
+    cands = [f"s{i}" for i in range(len(act))]
+    for n in (600, 1500):
+        acq = ActivityCoverageAcquisition(seed=0, n_strata=10)
+        sel = acq.select(Skewed(), cands, n)
+        assert len(set(sel.tolist())) == n
+        assert sum(acq.realised_per_stratum_) == n
+        assert acq.n_short_strata_ == 8  # the shortfall is still reported

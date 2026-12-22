@@ -102,10 +102,21 @@ class ActivityCoverageAcquisition(AcquisitionFunction):
                     f"only {len(pool) + int(taken.sum()):,} distinct candidates available for "
                     f"{n_select:,} requested"
                 )
-            picked.append(self._pick(pool, short, score, rng))
+            extra = self._pick(pool, short, score, rng)
+            picked.append(extra)
+            # Count the REDISTRIBUTED picks into the strata they landed in. Reporting
+            # only the first pass made realised_per_stratum_ describe a batch that was
+            # never selected: with uneven strata (ties in predicted activity collapse a
+            # quantile edge) it summed to 120 of a 600-sequence batch and printed zero
+            # for 8 of 10 strata, while 80% of the batch had in fact gone to the two
+            # strata that still had candidates. The whole point of the field is to say
+            # what the candidate pool allowed the rule to do, so it has to sum to the
+            # batch; n_short_strata_ below still records the first-pass shortfall.
+            taken += np.bincount(stratum[extra], minlength=k).astype(taken.dtype)
 
         out = np.concatenate([p for p in picked if len(p)])
         self.realised_per_stratum_ = [int(x) for x in taken]
+        assert sum(self.realised_per_stratum_) == len(out), "stratum counts must sum to the batch"
         return out.astype(np.int64)
 
     def _pick(self, idx: np.ndarray, take: int, score, rng) -> np.ndarray:
