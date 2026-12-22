@@ -106,7 +106,10 @@ out["provenance"] = np.asarray(
     )
 )
 
-tmp = OUT.with_suffix(".npz.tmp")
+# np.savez_compressed APPENDS ".npz" unless the name already ends in it, so a temp path of
+# "....npz.tmp" is written as "....npz.tmp.npz" and the rename below then fails on a file
+# that was never created -- after all the labelling work is already done.
+tmp = OUT.with_name(OUT.stem + ".tmp.npz")
 np.savez_compressed(tmp, **out)
 tmp.replace(OUT)
 print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.1f} MB)")
@@ -136,7 +139,7 @@ single = {
     "seed": np.asarray(0),
     "provenance": out["provenance"],
 }
-tmp = SINGLE.with_suffix(".npz.tmp")
+tmp = SINGLE.with_name(SINGLE.stem + ".tmp.npz")
 np.savez_compressed(tmp, **single)
 tmp.replace(SINGLE)
 print(
