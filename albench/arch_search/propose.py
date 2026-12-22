@@ -148,6 +148,17 @@ A proposal whose PARENT line names an id must differ from that parent in exactly
 thing its CHANGE line states."""
 
 
+def rank_ids(history: list[dict]) -> list[dict]:
+    """The scored entries in the order the prompt labels them M01, M02, ...
+
+    The labels are RANKS, so M01 in round 4 and M01 in round 5 need not be the same model. A
+    proposal's recorded ``parent: "M01"`` is therefore only meaningful next to the ranking
+    that was in force when it was proposed, which is why the caller resolves it to a
+    model_id at proposal time rather than leaving the label to be re-interpreted later.
+    """
+    return sorted((h for h in history if h.get("ok")), key=lambda h: -(h.get("score") or -9))
+
+
 def _elite_block(tried: list[dict], ids: dict[int, str], k: int) -> list[str]:
     """Full source of the k best scoring architectures, so an edit can be a real edit."""
     out = [""]
@@ -194,7 +205,7 @@ def build_arch_prompt(
 
     tried = [h for h in history if h.get("ok")]
     failed = [h for h in history if not h.get("ok")]
-    ranked = sorted(tried, key=lambda h: -(h.get("score") or -9))
+    ranked = rank_ids(history)
     ids = {id(h): f"M{i + 1:02d}" for i, h in enumerate(ranked)}
     if tried:
         parts.append("\nARCHITECTURES ALREADY TRIED (validation Pearson r, higher is better):")

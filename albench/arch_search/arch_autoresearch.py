@@ -32,6 +32,7 @@ from albench.arch_search.propose import (  # noqa: E402  (after the sys.path set
     build_arch_prompt,
     call_model,
     parse_proposals,
+    rank_ids,
 )
 from albench.arch_search.train_generated import (  # noqa: E402  (after the sys.path setup)
     one_hot,
@@ -1307,6 +1308,10 @@ def main():
             if ln.strip()
         ]
     last_err, streak, start_rd, budget_hit = None, 0, 0, False
+    # model_id -> how many single-change edits it is from a from-scratch design. Carried
+    # across a requeue by re-reading the metas below, so depth does not reset to 1 whenever
+    # a nice-queue cell is preempted -- which would have made every lineage look shallow.
+    _depth: dict[str, int] = {}
     out_p = Path(args.out_dir)
     (out_p / "prompts").mkdir(exist_ok=True)
     if args.resume:
@@ -1320,15 +1325,19 @@ def main():
                 rows.append(m)
         rows.sort(key=lambda m: (int(m["round"]), m["model_id"]))
         for m in rows:
+            _depth[m["model_id"]] = int(m.get("lineage_depth") or 0)
             history.append(
                 {
                     "idea": m["idea"],
                     "ok": True,
+                    "model_id": m["model_id"],
                     "score": m.get("val_pearson"),
                     "n_params": m.get("n_params"),
                     "val": m.get("val_pearson"),
                     "train_s": m.get("train_time_sec"),
                     "epochs": m.get("epochs_trained"),
+                    "epochs_req": m.get("epochs_requested"),
+                    "truncated": m.get("truncated_by_time"),
                     # A requeued cell that lost the sources would stop being able to make an
                     # edit move halfway through, which is where the edits matter most.
                     "source": m.get("source"),
@@ -1387,10 +1396,19 @@ def main():
                 local_share=_s0 + (_s1 - _s0) * _frac,
                 cap_min=cap_min,
             )
-            if rd in (start_rd, args.phase_split):
+            # The elite block only exists from the second round on, so saving the first
+            # round's prompt and the phase split saved every prompt that CANNOT contain one:
+            # whether the leaders' source ever reached the proposer was unanswerable from a
+            # finished run's artefacts. Under --elites every round's prompt is kept (~50 KB
+            # each), because that block is the whole claim the arm is making.
+            if rd in (start_rd, args.phase_split) or args.elites:
                 _atomic_write_text(
                     out_p / "prompts" / f"prompt_r{rd:02d}.txt", sys_p + "\n\n=====\n\n" + user
                 )
+            # M01/M02 are ranks within THIS round's leaderboard, so a parent label recorded
+            # on its own cannot be resolved afterwards -- and lineage depth, the question the
+            # arm exists to answer, is exactly what it cannot answer. Resolve now.
+            _rank = {f"M{i + 1:02d}": h.get("model_id") for i, h in enumerate(rank_ids(history))}
             text = call_model(sys_p, user)
             if "reflect" in args.style:
                 import re as _re
@@ -1565,6 +1583,13 @@ def main():
                 # What this design was edited FROM and what single thing changed. Without
                 # them a search is a bag of unrelated models and no gain can be attributed.
                 "parent": p.get("parent", ""),
+                # The rank label resolved to the model it actually named, plus lineage depth:
+                # 1 for a from-scratch design, 2 for an edit of one, and so on. Without these,
+                # "does the loop refine anything?" can only be answered by re-deriving every
+                # round's leaderboard, and depth -- the measurement the reference search is
+                # compared on, where the top 20 are all 4-12 edits deep -- not at all.
+                "parent_model_id": _rank.get(str(p.get("parent", "")).strip()),
+                "lineage_depth": _depth.get(_rank.get(str(p.get("parent", "")).strip()), 0) + 1,
                 "change": p.get("change", ""),
                 "n_params": verdict.n_params,
                 "train_config": tc,
@@ -1607,10 +1632,12 @@ def main():
             _atomic_write_text(
                 Path(args.out_dir) / f"{mid}_meta.json", json.dumps(meta, indent=2, default=str)
             )
+            _depth[mid] = meta["lineage_depth"]
             history.append(
                 {
                     "idea": p["idea"],
                     "ok": True,
+                    "model_id": mid,
                     "score": vr,
                     "n_params": verdict.n_params,
                     "val": vr,
