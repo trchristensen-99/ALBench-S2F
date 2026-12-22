@@ -26,6 +26,29 @@ from collections import defaultdict
 
 import numpy as np
 
+from albench.acquisition.run_al import METHODS
+
+
+def _arm_re(prefix: str, suffix: str) -> re.Pattern:
+    """``<prefix><reservoir>_<rule><suffix>``, with the rule taken from the loop's own list.
+
+    Two bugs lived in the hand-written version of this. The rule alternation was a short
+    hand-kept list (`none|random|epistemic|badge\\w*|expected_activity`), so the four
+    methods added on 2026-11-24/25 -- activity_normalized, batchbald, diversity_kmeans,
+    unc_then_diverse -- matched nothing and were dropped with no counter, reading exactly
+    like arms that had not run. And `(.+)` is greedy, so `coverage_random` was split as
+    reservoir `<res>_coverage` + rule `random`: a coverage arm was filed under a reservoir
+    that does not exist AND counted as the random control it is supposed to be compared
+    against. Building the alternation from ``run_al.METHODS`` longest-first fixes both,
+    and keeps the two in step when a method is next added.
+    """
+    rules = "|".join(re.escape(x) for x in sorted(METHODS, key=len, reverse=True))
+    return re.compile(rf"{prefix}(.+?)_(none|{rules}){suffix}")
+
+
+ARM_RE = _arm_re(r"rx190_", r"_rep(\d+)$")
+SEL_RE = _arm_re(r"sel_rx190_", r"_rep(\d+)_n")
+
 # The endpoints that discriminate, in the order they should be read. `ood` is 22,962
 # cell-type-specific DESIGNED sequences (r between K562 and HepG2 is 0.09 against 0.84 on
 # genomic), so it is labelled for what it is rather than as a generic out-of-distribution set.
@@ -119,14 +142,15 @@ def main() -> None:
         lambda: defaultdict(list)
     )
     statuses, dropped = [], []
+    unparsed: list[str] = []
     for meta in sorted(glob.glob(f"{a.root}/**/*_meta.json", recursive=True)):
         name = os.path.basename(meta).replace("_meta.json", "")
-        # The rule is one of a closed set, so anchoring on it lets the reservoir name keep
-        # its own underscores (motif_shared_core). The base arm's rule is `none`.
-        m = re.match(
-            r"rx190_(.+)_(none|random|epistemic|badge\w*|expected_activity)_rep(\d+)$", name
-        )
+        m = ARM_RE.match(name)
         if not m:
+            # Silently skipping an arm is indistinguishable from the arm not having run,
+            # so collect them and say so at the end.
+            if name.startswith("rx190_"):
+                unparsed.append(name)
             continue
         res, rule, rep = m.group(1), m.group(2), int(m.group(3))
         ep, st = member_endpoints(meta)
@@ -255,7 +279,7 @@ def main() -> None:
     # buying different reservoirs.
     comp: dict[str, dict[str, float]] = {}
     for sf in sorted(glob.glob(f"{a.sel}/sel_rx190_*.npz")):
-        m = re.match(r"sel_rx190_(.+)_(random|epistemic|badge\w*)_rep(\d+)_n", os.path.basename(sf))
+        m = SEL_RE.match(os.path.basename(sf))
         if not m:
             continue
         z = np.load(sf, allow_pickle=True)
@@ -316,6 +340,11 @@ def main() -> None:
     print(f"\n{'=' * 104}\nRun health\n{'=' * 104}")
     done = {(s["reservoir"], s["rule"], s["rep"]) for s in statuses}
     print(f"  members found: {len(statuses)}   usable: {len(statuses) - len(dropped)}")
+    if unparsed:
+        # An arm whose name the parser does not recognise is NOT an arm that did not run.
+        print(f"  {len(unparsed)} rx190 member(s) whose arm name could not be parsed:")
+        for n in sorted(set(unparsed)):
+            print(f"    {n}  (rule not in run_al.METHODS?)")
     if dropped:
         print("  TRUNCATED, excluded from every number above:")
         for s in dropped:

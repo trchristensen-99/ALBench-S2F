@@ -421,9 +421,35 @@ class _Encoded:
         return self.for_context(member.input_context)
 
 
+def _as_1d(x: np.ndarray, which: str) -> np.ndarray:
+    """A column or row vector flattened; anything genuinely 2-D refused.
+
+    The centred-sum formula below broadcasts, and broadcasting is the trap: an (N, 1)
+    prediction against an (N,) label turns ``a * b`` into the (N, N) outer product,
+    whose centred sum is ~0 whatever the prediction. A PERFECT prediction then scores
+    r = -1.8e-16, which reads as a broken student rather than a shape bug, and the
+    masked variants of this helper elsewhere in the repo raise on the same input while
+    this one did not. A (N, 2) two-cell prediction against (N,) labels scored 0.500
+    where the true per-column values were 0.98 and 0.12.
+    """
+    a = np.asarray(x, float)
+    if a.ndim > 1:
+        if a.size != max(a.shape):
+            raise ValueError(
+                f"pearson() got a {a.shape} {which}; it scores one scalar per sequence. "
+                "Reduce a multi-output prediction to the column you mean first -- "
+                "ravelling it here would score the wrong thing silently."
+            )
+        a = a.reshape(-1)
+    return a
+
+
 def pearson(a: np.ndarray, b: np.ndarray) -> float:
-    a = np.asarray(a, float) - np.mean(a)
-    b = np.asarray(b, float) - np.mean(b)
+    a, b = _as_1d(a, "prediction"), _as_1d(b, "label")
+    if a.shape != b.shape:
+        raise ValueError(f"pearson() got {a.shape} predictions and {b.shape} labels")
+    a = a - np.mean(a)
+    b = b - np.mean(b)
     d = float(np.sqrt((a * a).sum() * (b * b).sum()))
     return float((a * b).sum() / d) if d > 0 else 0.0
 
