@@ -127,6 +127,65 @@ def regime_key(regime: dict | None) -> str:
 # ── Data loading (cached) ─────────────────────────────────────────────────────
 
 
+# A multicell-relabelled file carries one column per condition instead of a single
+# oracle_labels vector. Stack them in a fixed, recorded order so column 0 means the same
+# condition in every file; a single-column file is unchanged and stays 1-D.
+# label_pool_multicell.py KEEPS the original oracle_labels (K562) and ADDS hepg2_label
+# beside it, so a file can hold both at once. Taking oracle_labels whenever it exists
+# would drop the second condition silently and train a single-output model that reported
+# itself as multi-condition -- the worst shape of bug here, because it runs and the
+# numbers look plausible. The test is whether a SECOND column exists, not whether
+# oracle_labels does.
+_EXTRA_COLS = ("hepg2_label", "sknsh_label", "cond_b_label")
+_CELL_COLS = ("k562_label", "hepg2_label", "sknsh_label", "cond_a_label", "cond_b_label")
+# label_pool_multicell.py writes the K562 column as `k562_label` while every pool labelled
+# before it calls the same quantity `oracle_labels`, and a train pool relabelled in place
+# carries both. Matching by alias is what lets a train pool keyed on `oracle_labels` and a
+# val set keyed on `k562_label` be recognised as the SAME condition instead of as a
+# mismatch -- or, worse, as two different conditions stacked in different orders.
+_COL_ALIASES = {
+    "oracle_labels": ("oracle_labels", "k562_label"),
+    "k562_label": ("k562_label", "oracle_labels"),
+}
+
+
+def label_columns(z, fname: str, want: list[str] | None = None):
+    """-> (labels, column_names). 1-D for a single-condition file, (N, C) for a multicell one.
+
+    ``want`` pins the column order to another file's, so a train pool and its validation set
+    cannot end up stacking the same conditions in a different order -- which would train
+    against K562 and select on HepG2 without anything in the output saying so.
+    """
+    if want is not None:
+        cols, missing = [], []
+        for c in want:
+            hit = next((a for a in _COL_ALIASES.get(c, (c,)) if a in z.files), None)
+            (cols.append(hit) if hit else missing.append(c))
+        if missing:
+            raise SystemExit(
+                f"{fname}: needs label column(s) {missing} to match the training pool, but has "
+                f"{sorted(z.files)}. Re-label it with scripts/label_pool_multicell.py."
+            )
+        if len(cols) == 1:
+            return np.asarray(z[cols[0]], np.float32), cols
+        return np.stack([np.asarray(z[c], np.float32) for c in cols], 1), cols
+    extra = [c for c in _EXTRA_COLS if c in z.files]
+    if "oracle_labels" in z.files and not extra:
+        return np.asarray(z["oracle_labels"], np.float32), ["oracle_labels"]
+    if "oracle_labels" in z.files:
+        cols = ["oracle_labels"] + extra
+        return np.stack([np.asarray(z[c], np.float32) for c in cols], 1), cols
+    cells = [c for c in _CELL_COLS if c in z.files]
+    if not cells:
+        raise SystemExit(
+            f"{fname}: no oracle_labels and no recognised per-condition label columns "
+            f"(found {sorted(z.files)})"
+        )
+    if len(cells) == 1:
+        return np.asarray(z[cells[0]], np.float32), cells
+    return np.stack([np.asarray(z[c], np.float32) for c in cells], 1), cells
+
+
 def load_chr_train_pool(
     D: int | None,
     ref_only: bool = True,
@@ -189,35 +248,12 @@ def load_chr_train_pool(
         fname = "chr_train_ref_only.npz" if ref_only else "chr_train_all_alleles.npz"
         z = np.load(CACHE / fname, allow_pickle=True)
     seqs = z["sequences"]
-    # A multicell-relabelled pool carries one column per condition instead of a single
-    # oracle_labels vector. Stack them in a fixed, recorded order so column 0 means the same
-    # condition in every run; a single-column pool is unchanged and stays 1-D.
-    # label_pool_multicell.py KEEPS the original oracle_labels (K562) and ADDS hepg2_label
-    # beside it, so a pool can hold both at once. Taking oracle_labels whenever it exists
-    # would drop the second condition silently and train a single-output model that reported
-    # itself as multi-condition -- the worst shape of bug here, because it runs and the
-    # numbers look plausible. The test is whether a SECOND column exists, not whether
-    # oracle_labels does.
-    _extra = [c for c in ("hepg2_label", "sknsh_label", "cond_b_label") if c in z.files]
-    if "oracle_labels" in z.files and not _extra:
-        labels = z["oracle_labels"]
-    elif "oracle_labels" in z.files:
-        _cols = ["oracle_labels"] + _extra
-        labels = np.stack([np.asarray(z[c], np.float32) for c in _cols], 1)
-        print(f"  multi-condition pool: {len(_cols)} columns {_cols} (column 0 = oracle_labels)")
-    else:
-        _cells = [
-            c
-            for c in ("k562_label", "hepg2_label", "sknsh_label", "cond_a_label", "cond_b_label")
-            if c in z.files
-        ]
-        if not _cells:
-            raise SystemExit(
-                f"{fname}: no oracle_labels and no recognised per-condition label columns "
-                f"(found {sorted(z.files)})"
-            )
-        labels = np.stack([np.asarray(z[c], np.float32) for c in _cells], 1)
-        print(f"  multi-condition pool: {len(_cells)} columns {_cells}")
+    labels, label_cols = label_columns(z, fname)
+    if len(label_cols) > 1:
+        print(
+            f"  multi-condition pool: {len(label_cols)} columns {label_cols} "
+            f"(column 0 = {label_cols[0]})"
+        )
     n = len(seqs)
     _nc = 1 if labels.ndim == 1 else labels.shape[1]
     print(
@@ -278,8 +314,11 @@ def load_chr_train_pool(
                     "'oracle_v3'. Regenerate with --oracle_id_stamp oracle_v3."
                 )
         vseqs = [str(s) for s in vz["sequences"]]
-        vlabels = vz["oracle_labels"].astype(np.float32)
+        # Same conditions as the training pool, in the same order -- see the chr_val branch.
+        vlabels, _ = label_columns(vz, vpath.name, want=label_cols)
+        vlabels = vlabels.astype(np.float32)
         vfin = np.isfinite(vlabels)
+        vfin = vfin if vfin.ndim == 1 else vfin.all(1)
         if not vfin.all():
             vseqs = [s for s, ok in zip(vseqs, vfin) if ok]
             vlabels = vlabels[vfin]
@@ -296,11 +335,33 @@ def load_chr_train_pool(
         )
     elif chr_val:
         # Real chr19+21+X val with oracle labels — production-style holdout.
-        cv = np.load(CACHE / "chr_val_ref_only.npz", allow_pickle=True)
+        # A multi-condition training pool needs a validation set with the SAME conditions.
+        # chr_val_ref_only.npz is K562-only, and feeding its (N,) labels to a model that
+        # predicts (N,C) cost four cells every model they tried: each one died on
+        # "size of tensor a (C) must match the size of tensor b (N_val)" at the first
+        # validation epoch, after the training step had already succeeded. Name the file the
+        # run actually needs, rather than letting the mismatch surface as a broadcast error
+        # 20 minutes into every model.
+        _vname = (
+            "chr_val_ref_only.npz" if len(label_cols) == 1 else "chr_val_ref_only.multicell.npz"
+        )
+        if not (CACHE / _vname).exists():
+            raise SystemExit(
+                f"a {len(label_cols)}-condition pool ({label_cols}) needs {CACHE / _vname}, which "
+                f"does not exist. Build it with:\n"
+                f"  python scripts/label_pool_multicell.py label --in "
+                f"{CACHE / 'chr_val_ref_only.npz'} --outdir {CACHE} --mode oof\n"
+                f"(oof, not ensemble: chr19/21/X is real held-out genomic sequence that 8 of the "
+                f"oracle's 10 folds trained on.)"
+            )
+        cv = np.load(CACHE / _vname, allow_pickle=True)
         val_seqs = [str(s) for s in cv["sequences"]]
-        val_labels = cv["oracle_labels"].astype(np.float32)
-        # Filter to finite labels (some real sequences have NaN oracle on bad inputs)
+        val_labels, _vcols = label_columns(cv, _vname, want=label_cols)
+        val_labels = val_labels.astype(np.float32)
+        # Filter to finite labels (some real sequences have NaN oracle on bad inputs).
+        # Any non-finite condition drops the whole row: the row has to stay one row.
         finite = np.isfinite(val_labels)
+        finite = finite if finite.ndim == 1 else finite.all(1)
         if not finite.all():
             val_seqs = [s for s, ok in zip(val_seqs, finite) if ok]
             val_labels = val_labels[finite]
@@ -319,6 +380,16 @@ def load_chr_train_pool(
         train_seqs = [str(s) for s in seqs[train_idx]]
         train_labels = labels[train_idx].astype(np.float32)
         print(f"  Train={len(train_seqs):,}  Val(10% holdout)={len(val_seqs):,}")
+    # The one invariant every val branch must satisfy. It is checked here, once, because a
+    # mismatch is otherwise invisible until a model's first validation epoch -- and there it
+    # reads as a bug in the model, not in the data, so it was blamed on the proposer for days.
+    _tc = 1 if train_labels.ndim == 1 else train_labels.shape[1]
+    _vc = 1 if val_labels.ndim == 1 else val_labels.shape[1]
+    if _tc != _vc:
+        raise SystemExit(
+            f"train labels have {_tc} condition(s) but val labels have {_vc}; no model can be "
+            f"selected against a different set of conditions than it was trained on."
+        )
     return train_seqs, train_labels, val_seqs, val_labels
 
 

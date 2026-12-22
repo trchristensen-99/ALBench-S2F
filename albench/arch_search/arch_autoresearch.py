@@ -178,6 +178,16 @@ def pear(a, b):
     b = np.asarray(b, float)
     if a.ndim == 2 and b.ndim == 2 and a.shape == b.shape and a.shape[1] > 1:
         return float(np.mean([pear(a[:, j], b[:, j]) for j in range(a.shape[1])]))
+    # Refuse rather than ravel. One side (N,C) and the other (N,) is the exact shape of the
+    # silent failure this whole function was rewritten to avoid: ravelling scores a
+    # C-condition model against one condition's labels, and reports a plausible number for
+    # it. Where column 0 is genuinely the right target, the caller has to say so by passing
+    # a[:, 0] -- in the open, in a line someone can read.
+    if (a.ndim > 1 and a.shape[-1] > 1) != (b.ndim > 1 and b.shape[-1] > 1):
+        raise ValueError(
+            f"pear() got {a.shape} against {b.shape}: one side is multi-condition and the "
+            f"other is not. Select the column you mean explicitly."
+        )
     a = a.ravel() - np.mean(a)
     b = b.ravel() - np.mean(b)
     d = (a * a).sum() ** 0.5 * (b * b).sum() ** 0.5
@@ -433,6 +443,11 @@ def train_one(
     yva_t = torch.from_numpy(yva).to(dev)
     best, best_state, bad = np.inf, None, 0
     _nf_run = _nf_total = 0
+    # Why the epoch loop ended. Six of eight architectures in one cell reached 5-112 of a
+    # requested 300 epochs because they ran out of wall-clock, and nothing in the report said
+    # so: `epochs_trained` alone cannot tell a converged run from a guillotined one, and the
+    # two were compared against each other twice. Overwritten by whichever branch breaks.
+    stop_reason = "completed"
     # The recipe's own value unless AL_EMA pins one for the whole run.
     ema_decay = float(os.environ.get("AL_EMA") or tc.get("ema_decay", 0) or 0)
     ema = _EMA(model, ema_decay) if ema_decay > 0 else None
@@ -554,6 +569,7 @@ def train_one(
             if bad >= int(os.environ.get("AL_PATIENCE", "8")) and not (
                 os.environ.get("AL_ONECYCLE_FULL") == "1" and tc["lr_schedule"] == "onecycle"
             ):
+                stop_reason = "early_stop"
                 break
         if _ck:
             # Written to a temporary name and moved, so a job killed mid-write leaves the
@@ -588,6 +604,7 @@ def train_one(
             _say = on_epoch(ep, vmse, best)
             if _say == "stop":
                 log(f"    [asked to stop at ep{ep}]")
+                stop_reason = "asked_to_stop"
                 break
             if _say == "pause":
                 # Unfinished on purpose: the caller will start this run again and the
@@ -595,7 +612,8 @@ def train_one(
                 log(f"    [pausing at ep{ep}; checkpoint kept]")
                 return None, {"paused": True, "epochs_trained": ep + 1, "best_val_mse": best}, used
         if time.time() - t0 > max_sec:
-            log(f"    [time cap {max_sec}s hit at ep{ep}]")
+            log(f"    [time cap {max_sec}s hit at ep{ep} of {epochs} requested]")
+            stop_reason = "time_cap"
             break
     if best_state is not None:
         model.load_state_dict(best_state)
@@ -618,7 +636,19 @@ def train_one(
         extra["nonfinite_skipped"] = _nf_total
     return (
         model,
-        {"best_val_mse": best, "epochs_trained": ep + 1, "optimizer_used": used, **extra},
+        {
+            "best_val_mse": best,
+            "epochs_trained": ep + 1,
+            # The three facts that make a truncated run self-evident instead of inferable.
+            # `epochs_requested` is what the recipe asked for; `truncated_by_time` is the
+            # one comparison a reader should never have to do by hand.
+            "epochs_requested": epochs,
+            "time_cap_s": max_sec,
+            "stop_reason": stop_reason,
+            "truncated_by_time": stop_reason == "time_cap",
+            "optimizer_used": used,
+            **extra,
+        },
         used,
     )
 
@@ -717,7 +747,16 @@ def run_full_control(tfn, model, Xtr, ytr, Xva, yva, cap_s):
         m = tfn(model, Xtr, ytr, Xva, yva, "cuda", cap_s)
         return (
             (m if m is not None else model),
-            {"best_val_mse": None, "epochs_trained": None},
+            # A model-written train() owns its own loop, so the loop cannot say how many
+            # epochs it asked for or whether it stopped itself. Record the cap it was given
+            # and say plainly that the rest is unknown, rather than leaving fields absent and
+            # letting a reader read their absence as "ran to completion".
+            {
+                "best_val_mse": None,
+                "epochs_trained": None,
+                "time_cap_s": cap_s,
+                "stop_reason": "model_train_returned",
+            },
             "model_train",
         )
     except _TO:
@@ -1183,11 +1222,22 @@ def main():
     Xva, yva = _enc(va_s), np.asarray(va_y, np.float32)
     # The pool decides how many conditions there are; --n_out only has to agree with it, so
     # a mismatch is caught here rather than surfacing as a shape error inside training.
+    n_out = int(getattr(args, "n_out", 1))
     _cols = 1 if ytr.ndim == 1 else ytr.shape[1]
-    if int(getattr(args, "n_out", 1)) != _cols:
+    if n_out != _cols:
         raise SystemExit(
             f"--n_out {getattr(args, 'n_out', 1)} but the pool has {_cols} label column(s). "
             f"Pass --n_out {_cols}, or point --reservoir_cache at a pool with the columns you want."
+        )
+    # The same check on the VALIDATION labels, which --val_cache can supply from a different
+    # file entirely. Without it a 2-column run validated against a 1-column cache and every
+    # model died mid-training on a broadcast error, 20 GPU-minutes at a time.
+    _vcols = 1 if yva.ndim == 1 else yva.shape[1]
+    if _vcols != _cols:
+        raise SystemExit(
+            f"the training pool has {_cols} label column(s) but the validation set has "
+            f"{_vcols}. A model cannot be selected on conditions it was not trained on; "
+            f"re-label the validation set with scripts/label_pool_multicell.py."
         )
     Xte = _enc(te_s)
     Xsets = {k: _enc(v[0]) for k, v in tests.items()}
@@ -1488,8 +1538,23 @@ def main():
                 )
                 print(f"    train-fail: exploded predictions on {_bad[0]} (|pred|>1e3)", flush=True)
                 continue
-            r = pear(res["test_pred"], te_oracle)
+            # Every one of the 18 evaluation sets is labelled in K562 ONLY, so a
+            # multi-condition model is scored on them through column 0 -- the column the
+            # loader pins to K562. Saying so here, and stamping it into the meta, is what
+            # stops a two-column run being read later as if both columns had been tested.
+            _c0 = (lambda v: v[:, 0] if np.ndim(v) > 1 else v) if n_out > 1 else (lambda v: v)
+            r = pear(_c0(res["test_pred"]), te_oracle)
             vr = pear(res["val_pred"], yva)
+            # The prompt tells the proposer it is scored on the mean r over conditions AND on
+            # the r of their DIFFERENCE. Nothing computed the second number, so the hardest
+            # part of the task it was set was never measured. The difference has far less
+            # variance than either column, so it is not recoverable from the two column rs.
+            vr_cols = vr_diff = None
+            if n_out > 1 and np.ndim(yva) > 1:
+                vp = np.asarray(res["val_pred"], float)
+                vr_cols = [pear(vp[:, j], np.asarray(yva, float)[:, j]) for j in range(n_out)]
+                if n_out == 2:
+                    vr_diff = pear(vp[:, 0] - vp[:, 1], yva[:, 0] - yva[:, 1])
             mid = f"r{rd:02d}_arch_{midx:02d}"
             meta = {
                 "model_id": mid,
@@ -1508,8 +1573,21 @@ def main():
                 "val_pearson": vr,
                 "best_val_pearson": vr,
                 "test_oracle_pearson": r,
+                # Which column the K562-only evaluation sets scored, and the two numbers the
+                # proposer was told it would be judged on.
+                "n_out": n_out,
+                "test_scored_column": 0 if n_out > 1 else None,
+                "val_pearson_per_col": vr_cols,
+                "val_pearson_diff": vr_diff,
                 "val_mse": info.get("best_val_mse"),
                 "epochs_trained": info.get("epochs_trained"),
+                # Truncation, stated rather than inferred. `epochs_trained` on its own made a
+                # run stopped by the 300-minute cap at epoch 5 indistinguishable from one that
+                # converged at epoch 5, and both were reported as results.
+                "epochs_requested": info.get("epochs_requested", tc.get("epochs")),
+                "time_cap_s": info.get("time_cap_s", cap_min * 60),
+                "stop_reason": info.get("stop_reason"),
+                "truncated_by_time": info.get("truncated_by_time"),
                 "train_time_sec": time.time() - t0,
                 "gpu": gpu,
                 "source": p["source"],
@@ -1538,6 +1616,10 @@ def main():
                     "val": vr,
                     "train_s": time.time() - t0,
                     "epochs": info.get("epochs_trained"),
+                    # So the leaderboard can show "60/300ep": a proposer that cannot see its
+                    # designs were cut off by the clock has no reason to propose cheaper ones.
+                    "epochs_req": info.get("epochs_requested", tc.get("epochs")),
+                    "truncated": info.get("truncated_by_time"),
                     # Only read back when --elites prints the leaders in full; carried
                     # always so a resumed run can print them too.
                     "source": p["source"],

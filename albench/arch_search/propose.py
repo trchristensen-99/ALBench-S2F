@@ -206,7 +206,12 @@ def build_arch_prompt(
                 # minutes". Measured at D=30k: median 8 min used of a 120 min cap.
                 mins = (ts or 0) / 60.0
                 tcol = f"  {mins:>5.1f}/{cap_min:.0f}min ({mins / cap_min * 100:>2.0f}%)"
-                ecol = f"  {h.get('epochs', '?')!s:>4}ep"
+                # trained/requested, with a mark when the clock ended the run rather than the
+                # schedule: "60/300ep!" is the difference between a converged design and one
+                # that never finished, and a bare epoch count hides it.
+                ecol = f"  {h.get('epochs', '?')!s}/{h.get('epochs_req', '?')!s}ep" + (
+                    "!" if h.get("truncated") else " "
+                )
             else:
                 tcol = f"  {ts:>4.0f}s" if ts else ""
                 ecol = ""
