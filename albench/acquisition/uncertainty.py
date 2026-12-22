@@ -21,4 +21,8 @@ class UncertaintyAcquisition(AcquisitionFunction):
         if n_select > len(candidates):
             raise ValueError("n_select cannot exceed candidate count")
         scores = student.uncertainty(candidates)
+        # Kept so the caller can stamp the realised separation between what was taken and
+        # what was passed over. A rule that has silently collapsed to random still returns
+        # a full, plausible batch; it cannot also fake a score that separates the two.
+        self.scores_ = np.asarray(scores, dtype=float)
         return np.argsort(scores)[-n_select:]

@@ -12,6 +12,17 @@ Two properties matter more than they look:
   PROVENANCE. `oracle_id` is stamped into the output. Pools labelled by a different
   oracle are indistinguishable from good ones once written, and this project has
   already had to audit its way back out of exactly that.
+
+  PROVENANCE IS CARRIED, NOT RE-LISTED. This used to write a fixed whitelist of seven
+  keys, so labelling a run_al selection SILENTLY DROPPED `acq_method`, `acq_from`,
+  `acq_seed`, `acq_selected` and the per-row `source` column. The damage was not
+  theoretical: 24 of the 30 rx190 arm artefacts record `acq_method_stamp: null`, so
+  which rule produced them rests on a command-line argument with nothing to check it
+  against; `rx190_build_arm_data_dec22.py`'s guard `acq_selected != n_add` could never
+  fire because the key was gone; and the realised reservoir mixture -- the whole point
+  of handing a rule several reservoirs -- was recoverable only by matching sequences
+  back to a pool that may not outlive the selection. Anything the input carries and
+  this script does not own is copied through.
 """
 
 from __future__ import annotations
@@ -66,20 +77,29 @@ def main() -> int:
             f"set that looks fine and a student that learns nothing from those rows."
         )
 
+    # Keys this script OWNS: it computed them, so the input's versions are stale.
+    # Everything else the input carries is provenance and travels with the labels.
+    owned = {"sequences", "oracle_labels", "labels", "oracle_id", "oracle_dir"}
+    carried = {k: z[k] for k in z.files if k not in owned}
+    dropped_before = ("acq_method", "acq_from", "acq_seed", "acq_selected", "source")
+    kept = [k for k in dropped_before if k in carried]
+    if kept:
+        print(f"carrying selection provenance through the labelling pass: {kept}")
+    for key, default in (("strategy", "unknown"), ("params", "{}"), ("seed", -1)):
+        # Optional provenance: reservoir pools carry these, but eval-set inputs and
+        # any ad-hoc {sequences}-only npz do not. Requiring them raised
+        # KeyError('strategy is not a file in the archive') and killed the whole job
+        # AFTER the oracle had already scored every sequence.
+        carried.setdefault(key, default)
+
     tmp = args.dst + ".tmp.npz"
     np.savez_compressed(
         tmp,
         sequences=np.array(seqs, dtype=object),
         oracle_labels=lab,
-        # Optional provenance: reservoir pools carry these, but eval-set inputs and
-        # any ad-hoc {sequences}-only npz do not. Requiring them raised
-        # KeyError('strategy is not a file in the archive') and killed the whole job
-        # AFTER the oracle had already scored every sequence.
-        strategy=(z["strategy"] if "strategy" in z.files else "unknown"),
-        params=(z["params"] if "params" in z.files else "{}"),
-        seed=(z["seed"] if "seed" in z.files else -1),
         oracle_id=args.oracle_id,
         oracle_dir=_resolved,
+        **carried,
     )
     os.replace(tmp, args.dst)
     print(f"wrote {len(lab):,} labels -> {args.dst}  mean={lab.mean():.3f} sd={lab.std():.3f}")

@@ -316,7 +316,18 @@ def main() -> None:
         # Coverage rules record what they actually achieved per stratum. Without it the
         # claim "this corpus covers the activity range" rests on the rule's intent rather
         # than on what the candidate pool allowed it to do.
-        for k in ("realised_per_stratum_", "n_short_strata_"):
+        # ... and the k-means++ rules record how much of the batch their embedding could
+        # not separate. `n_uniform_fallback_` > 0 means the rest of the batch is literally
+        # a uniform draw; `effective_dim_` near 1 means the "diversity" axis is the
+        # model's own prediction. Both were log lines only, and a logged warning in this
+        # project has been emitted and ignored for three whole arms before now.
+        for k in (
+            "realised_per_stratum_",
+            "n_short_strata_",
+            "n_kmeanspp_",
+            "n_uniform_fallback_",
+            "effective_dim_",
+        ):
             if getattr(acq, k, None) is not None:
                 extra[k] = getattr(acq, k)
     pick = cand_idx[pick_local]

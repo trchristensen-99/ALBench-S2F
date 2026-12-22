@@ -43,8 +43,15 @@ from albench.model import SequenceModel
 logger = logging.getLogger(__name__)
 
 
-def kmeanspp(points: np.ndarray, k: int, rng: np.random.Generator) -> np.ndarray:
-    """k-means++ seeding: pick k points, each far from those already chosen."""
+def kmeanspp(
+    points: np.ndarray, k: int, rng: np.random.Generator, report: dict | None = None
+) -> np.ndarray:
+    """k-means++ seeding: pick k points, each far from those already chosen.
+
+    ``report`` receives ``n_kmeanspp_`` and ``n_uniform_fallback_``. The collapse below
+    used to be a log line only, and in this project a warning that is logged and not
+    stamped gets emitted and ignored for whole arms: BatchBALD's did, for three.
+    """
     n = len(points)
     if k > n:
         raise ValueError(f"cannot select {k} from {n} candidates")
@@ -69,11 +76,17 @@ def kmeanspp(points: np.ndarray, k: int, rng: np.random.Generator) -> np.ndarray
             mask[selected] = False
             remaining = np.where(mask)[0]
             take = min(k - len(selected), remaining.size)
+            if report is not None:
+                report["n_kmeanspp_"] = len(selected)
+                report["n_uniform_fallback_"] = int(take)
             selected.extend(rng.choice(remaining, size=take, replace=False).tolist())
             break
         idx = int(rng.choice(n, p=probs / total))
         selected.append(idx)
         np.minimum(min_dist, np.sum((points - points[idx]) ** 2, axis=1), out=min_dist)
+    if report is not None:
+        report.setdefault("n_kmeanspp_", min(k, len(selected)))
+        report.setdefault("n_uniform_fallback_", 0)
     return np.asarray(selected[:k], dtype=np.int64)
 
 
@@ -145,14 +158,37 @@ class BADGEAcquisition(AcquisitionFunction):
         if z.ndim != 2 or len(z) != len(candidates):
             raise ValueError(f"embed() must return (N, D); got {z.shape}")
         emb = z * w[:, None]
+        # The weight IS the rule's per-candidate score; k-means++ then trades some of it
+        # for coverage. Stamping it lets a run say how much of the batch the uncertainty
+        # term actually drove -- which is the difference between BADGE and k-means++ on a
+        # collapsed embedding, and that difference is invisible in the batch itself.
+        self.scores_ = np.asarray(w, dtype=float)
+        emb = np.asarray(emb, dtype=float)
         spread = float(np.linalg.norm(emb, axis=1).std())
+        # Effective dimension of the embedding k-means++ measures distance in. The
+        # penultimate layer -- the default -- carries ~1.1 of them on this bank and
+        # recovers the model's own prediction at R^2 1.000, so a "diversity" selection
+        # there is a re-ranking by predicted activity. That is a documented property of
+        # the layer, not of BADGE, and it has to travel with the result.
+        c = emb - emb.mean(0)
+        sv = np.linalg.svd(c, compute_uv=False) ** 2
+        self.effective_dim_ = float(sv.sum() ** 2 / max((sv**2).sum(), 1e-300))
+        logger.info(
+            "BADGE embedding: D=%d, effective dimension %.2f, weight sd %.4g",
+            emb.shape[1],
+            self.effective_dim_,
+            float(np.std(w)),
+        )
         if spread < 1e-12:
             raise ValueError(
                 "BADGE embeddings have no spread -- every candidate maps to the same "
                 "point, so selection would be random. This is the degeneracy described "
                 "in the module docstring; check that uncertainty() is not constant."
             )
-        return kmeanspp(emb, n_select, np.random.default_rng(self.seed))
+        rep: dict = {}
+        out = kmeanspp(emb, n_select, np.random.default_rng(self.seed), report=rep)
+        self.n_kmeanspp_, self.n_uniform_fallback_ = rep["n_kmeanspp_"], rep["n_uniform_fallback_"]
+        return out
 
 
 class EpistemicOnlyAcquisition(AcquisitionFunction):
@@ -165,6 +201,7 @@ class EpistemicOnlyAcquisition(AcquisitionFunction):
         if n_select > len(candidates):
             raise ValueError("n_select cannot exceed candidate count")
         u = np.asarray(student.epistemic_uncertainty(candidates), dtype=float)
+        self.scores_ = u
         return np.argsort(-u)[:n_select].astype(np.int64)
 
 
@@ -178,4 +215,7 @@ class KMeansPPOnlyAcquisition(AcquisitionFunction):
         if n_select > len(candidates):
             raise ValueError("n_select cannot exceed candidate count")
         z = np.asarray(student.embed(candidates), dtype=float)
-        return kmeanspp(z, n_select, np.random.default_rng(self.seed))
+        rep: dict = {}
+        out = kmeanspp(z, n_select, np.random.default_rng(self.seed), report=rep)
+        self.n_kmeanspp_, self.n_uniform_fallback_ = rep["n_kmeanspp_"], rep["n_uniform_fallback_"]
+        return out

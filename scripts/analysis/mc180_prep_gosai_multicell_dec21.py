@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -201,6 +202,39 @@ def main() -> None:
     for k in ("val_y", "test_y"):
         fin = np.isfinite(payload[k]).all(1)
         print(f"{k}: all-three-finite {fin.mean():.4%}")
+
+    # The npz itself used to carry NO provenance at all: not which table, not which split
+    # caches, not which oracle produced `test_oracle_k562`, not when. Every rx190 arm is
+    # built on this file and the oracle->real calibration is fitted on that column, and
+    # this project has already shipped a corpus whose stored oracle labels predated the
+    # checkpoints by four months with nothing in the file to say so. The sidecar report is
+    # not enough -- it travels separately and the consumer reads the npz.
+    prov = {
+        "script": "scripts/analysis/mc180_prep_gosai_multicell_dec21.py",
+        "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "table": str(a.table),
+        "sources": {
+            "train": "outputs/chr_split_cache/chr_train_all_alleles.npz",
+            "val": "outputs/chr_split_cache/chr_val_ref_only.npz",
+            "test": "data/k562/test_sets_ag_s2_chrsplit/genomic_oracle.npz",
+        },
+        # The stamps the test-set file carries, copied so the oracle behind
+        # `test_oracle_k562` is readable from this file instead of inferred from a path.
+        "test_oracle_k562": {
+            "column": "oracle_mean",
+            "routing": "all-folds ensemble mean (IN SAMPLE for chr7/13: oracle_v3 folds "
+            "are a random split of the Gosai library, so these rows were trained on)",
+            **{
+                k: str(te[k])
+                for k in ("oracle_id", "test_set_version", "relabeled_utc")
+                if k in te.files
+            },
+        },
+        "cells": list(CELLS),
+        "n_train": int(keep.sum()),
+        "holdout": {"test_chr": sorted(TEST_CHR), "val_chr": sorted(VAL_CHR)},
+    }
+    payload["provenance"] = np.array(json.dumps(prov))
     np.savez(out, **payload)
 
     rep = {
