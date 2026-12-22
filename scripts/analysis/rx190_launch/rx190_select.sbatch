@@ -6,13 +6,14 @@
 #SBATCH --job-name=rx190sel
 #SBATCH --partition=gpuq
 #SBATCH --account=cshlsbs
-#SBATCH --qos=fast
+#SBATCH --qos=slow_nice
+#SBATCH --requeue
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=h100
 #SBATCH --exclude=bamgpu23
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=96G
-#SBATCH --time=03:30:00
+#SBATCH --time=02:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/rx190sel_%A_%a.log
 set -euo pipefail
 cd /grid/wsbs/home_norepl/christen/ALBench-S2F
