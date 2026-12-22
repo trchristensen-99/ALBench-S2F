@@ -97,7 +97,6 @@ def main() -> None:
 
     import torch
     import torch.nn as nn
-    import torch.nn.functional as Fn
 
     from albench.arch_search.flank_context import wide_onehot
     from albench.arch_search.harness_standard import FLANK_CTX, INPUT_LEN, SHIFT_MAX
@@ -124,10 +123,23 @@ def main() -> None:
     ta_s = z["testall_seqs"]  # every chr7/13 row, so the lfcSE filter can be scored both ways
     if a.limit:
         tr_s, tr_y = tr_s[: a.limit], tr_y[: a.limit]
-    if not np.isfinite(tr_y).all():
-        raise SystemExit(
-            "training labels contain non-finite values; prep should have dropped those rows"
+    # A +100k arm appends acquired rows whose only label is the K562 oracle, so HepG2 and
+    # SK-N-SH are legitimately NaN THERE and must be masked out of the loss. Everywhere else a
+    # non-finite label is still a prep bug, and a row with no finite cell at all is useless.
+    tr_m = np.isfinite(tr_y).astype(np.float32)
+    n_masked = int((1.0 - tr_m).sum())
+    if n_masked and not np.isfinite(tr_y[:, 0]).all():
+        raise SystemExit("some training rows have no K562 label; every row must supervise K562")
+    if n_masked:
+        bad = np.nonzero((tr_m.sum(1) == 0))[0]
+        if len(bad):
+            raise SystemExit(f"{len(bad)} training rows have no finite label in any cell")
+        print(
+            f"  masked loss: {n_masked:,} of {tr_y.size:,} label cells are absent "
+            f"({n_masked / tr_y.size:.2%}); they contribute nothing to the gradient",
+            flush=True,
         )
+    tr_y = np.nan_to_num(tr_y, nan=0.0, posinf=0.0, neginf=0.0)
     print(
         f"train {len(tr_s):,}  val {len(va_s):,}  test {len(te_s):,}  test_all_chr7_13 {len(ta_s):,}  "
         f"cfg {a.cfg} {cfg}",
@@ -158,6 +170,7 @@ def main() -> None:
             "window layout mismatch: the centred crop of the wide tensor is not the eval encoding"
         )
     y_tr = torch.from_numpy(tr_y).to(dev)
+    m_tr = torch.from_numpy(tr_m).to(dev)
     n_tr = len(tr_s)
 
     sys.path.insert(0, str(Path(a.repo) / "external/human_legnet"))
@@ -226,7 +239,10 @@ def main() -> None:
             rcm = torch.rand(len(ib), device=dev) > 0.5
             xb = torch.where(rcm[:, None, None], xb.flip(1).flip(2), xb)
             with torch.autocast("cuda", dtype=torch.float16):
-                loss = Fn.mse_loss(model(xb).float(), y_tr[ib])
+                # Masked mean: with an all-ones mask this is exactly Fn.mse_loss, so the
+                # base arm's numbers are unchanged by the +100k machinery.
+                mb = m_tr[ib]
+                loss = (((model(xb).float() - y_tr[ib]) ** 2) * mb).sum() / mb.sum()
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -309,6 +325,16 @@ def main() -> None:
         "n_train": n_tr,
         "n_params": n_params,
         "best_epoch": best_ep + 1,
+        # epochs_requested vs epochs_reached is the truncation check: a walltime kill leaves a
+        # meta file behind only if the loop finished, but a short --smoke or a changed cfg does
+        # not, so both numbers are stamped and compared downstream rather than assumed equal.
+        "epochs_requested": epochs,
+        "epochs_reached": len(hist),
+        "n_acquired_rows": int(tr_m[:, 1].size - tr_m[:, 1].sum()),
+        "n_masked_label_cells": n_masked,
+        "arm_provenance": json.loads(str(z["arm_provenance"]))
+        if "arm_provenance" in z.files
+        else None,
         "data": a.data,
         "report": report,
         "history": hist,
