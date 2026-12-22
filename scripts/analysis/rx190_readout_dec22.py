@@ -101,6 +101,13 @@ def main() -> None:
     ap.add_argument("--alpha", type=float, default=0.05)
     ap.add_argument("--json", default="")
     ap.add_argument(
+        "--exclude",
+        default="",
+        help="comma list of reservoirs to leave out of the MCB -- a reservoir whose batch the "
+        "base already contains is a reweighting control, not a competitor, and letting it sit "
+        "in the comparison widens the spread every other arm is judged against",
+    )
+    ap.add_argument(
         "--include_truncated",
         action="store_true",
         help="use members whose schedule was cut short; off by default and for a reason",
@@ -193,12 +200,15 @@ def main() -> None:
         print()
 
     # ---- MCB. The base arm is excluded: its replicates are seeds, not draws. ----
+    excluded = {x for x in a.exclude.split(",") if x}
+    if excluded:
+        print(f"\n  MCB excludes reservoir(s): {sorted(excluded)}")
     results = {}
     for group in ("rule", "reservoir", "arm"):
         for e in endpoints:
             scores: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
             for (res, rule), byrep in arm.items():
-                if res == "base":
+                if res == "base" or res in excluded:
                     continue
                 key = {"rule": rule, "reservoir": res, "arm": f"{res}/{rule}"}[group]
                 for rep, d in byrep.items():
