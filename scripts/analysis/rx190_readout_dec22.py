@@ -97,6 +97,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/grid/koo/home/christen/nov25_extra/rx190/models")
     ap.add_argument("--sel", default="/grid/koo/home/christen/nov25_extra/rx190/sel")
+    ap.add_argument("--data", default="/grid/koo/home/christen/nov25_extra/rx190/data")
     ap.add_argument("--alpha", type=float, default=0.05)
     ap.add_argument("--json", default="")
     ap.add_argument(
@@ -149,19 +150,32 @@ def main() -> None:
         if any(e in m for v in arm.values() for m in v.values())
     ]
 
+    # How much of each arm's acquired batch the base already had. An arm at 100% did not
+    # acquire anything: it duplicated rows the student already trains on, which upweights
+    # them and nothing more. Shown beside the scores because it changes what the row means.
+    dup: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for pf in sorted(glob.glob(f"{a.data}/*.provenance.json")):
+        j = json.load(open(pf))
+        dup[(j["reservoir"], j["rule"])].append(j["duplicates_added_vs_base"] / max(j["n_add"], 1))
+
     print("=" * 104)
     print(
         "rx190  base 639,279 measured Gosai rows + 100,000 acquired   |   tuned MPRA-LegNet e300_wd05, 3 cells"
     )
     print("=" * 104)
-    print(f"\n{'arm':<34}{'reps':>5}{'mem':>5}", end="")
+    print(f"\n{'arm':<34}{'reps':>5}{'mem':>5}{'dup%':>7}", end="")
     for e in endpoints:
         print(f"{e[:11]:>13}", end="")
     print()
     for key in sorted(arm, key=lambda k: (k[0] != "base", k[0], k[1])):
         res, rule = key
         reps = sorted(arm[key])
-        print(f"{res + ' / ' + rule:<34}{len(reps):>5}{sum(n_members[key].values()):>5}", end="")
+        d = dup.get(key)
+        dtxt = f"{np.mean(d):.0%}" if d else ("-" if res == "base" else "?")
+        print(
+            f"{res + ' / ' + rule:<34}{len(reps):>5}{sum(n_members[key].values()):>5}{dtxt:>7}",
+            end="",
+        )
         for e in endpoints:
             vals = [arm[key][r][e] for r in reps if e in arm[key][r]]
             print(f"{np.mean(vals):>13.4f}" if vals else f"{'-':>13}", end="")
