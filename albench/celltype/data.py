@@ -24,9 +24,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from albench.arch_search.harness_standard import FLANK_CTX, INSERT_LEN, SHIFT_MAX
+from albench.core.holdouts import TEST_CHROMS, VAL_CHROMS  # re-exported; see that module
 
-TEST_CHROMS = ("chr7", "chr13")
-VAL_CHROMS = ("chr19", "chr21", "chrX")
 GOSAI_CELLS = ("K562", "HepG2", "SK-N-SH")
 _COL = {"K562": "K562", "HepG2": "HepG2", "SK-N-SH": "SKNSH"}
 _BASE = {b: i for i, b in enumerate("ACGT")}

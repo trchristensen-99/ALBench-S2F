@@ -92,12 +92,15 @@ def health() -> tuple[list[str], list[str]]:
                     fails[json.loads(ln)["why"][:28]] += 1
                 except Exception:  # noqa: BLE001
                     pass
-        caps = sum(1 for x in metas if x.get("cap_hit"))
+        caps = sum(1 for x in metas if x.get("cap_hit") is True)
+        # Tri-state: a model whose stopping reason was never recorded is not a
+        # model that finished (albench/core/run_status.py).
+        cap_unk = sum(1 for x in metas if x.get("cap_hit") is None)
         val = sum(x["val_pearson"] for x in metas) / max(len(metas), 1)
         ep = min((x.get("epochs_trained") or 0 for x in metas), default=0)
         markers = len(list(d.glob("COMPLETE_*")))
         lines.append(
-            f"{d.name:44s} models {len(metas):2d}/{exp} markers {markers} cap_hit {caps} mean_val {val:.3f} min_epochs {ep} failed {dict(fails) or '-'}"
+            f"{d.name:44s} models {len(metas):2d}/{exp} markers {markers} cap_hit {caps}{f' cap_unknown {cap_unk}' if cap_unk else ''} mean_val {val:.3f} min_epochs {ep} failed {dict(fails) or '-'}"
         )
         n_shards = (
             int(

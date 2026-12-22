@@ -23,6 +23,12 @@ from pathlib import Path
 import numpy as np
 
 from albench.core.paths import REPO_ROOT  # noqa: E402
+from albench.core.run_status import (  # noqa: E402
+    PAUSED,
+    UNKNOWN,
+    stop_fields,
+)
+from albench.core.time_budget import gpu_class, per_model_cap_min  # noqa: E402
 
 REPO = str(REPO_ROOT)  # was the cluster checkout, hard-coded
 sys.path.insert(0, REPO)
@@ -622,7 +628,18 @@ def train_one(
                 # Unfinished on purpose: the caller will start this run again and the
                 # checkpoint above carries it on. Returning no model says so.
                 log(f"    [pausing at ep{ep}; checkpoint kept]")
-                return None, {"paused": True, "epochs_trained": ep + 1, "best_val_mse": best}, used
+                return (
+                    None,
+                    {
+                        "paused": True,
+                        "stop_reason": PAUSED,
+                        "epochs_trained": ep + 1,
+                        "epochs_requested": epochs,
+                        "time_cap_s": max_sec,
+                        "best_val_mse": best,
+                    },
+                    used,
+                )
         if time.time() - t0 > max_sec:
             log(f"    [time cap {max_sec}s hit at ep{ep} of {epochs} requested]")
             stop_reason = "time_cap"
@@ -767,7 +784,9 @@ def run_full_control(tfn, model, Xtr, ytr, Xva, yva, cap_s):
                 "best_val_mse": None,
                 "epochs_trained": None,
                 "time_cap_s": cap_s,
-                "stop_reason": "model_train_returned",
+                # UNKNOWN is a value, not an absence: a reader must be able to tell
+                # "did not hit the cap" from "nobody can say". See run_status.
+                "stop_reason": UNKNOWN,
             },
             "model_train",
         )
@@ -1004,7 +1023,17 @@ def main():
     # study is actually designed around.
     ap.add_argument("--n_out", type=int, default=1)
     ap.add_argument(
-        "--base_cap_min", type=float, default=None
+        "--strict_cap",
+        action="store_true",
+        help="honour --base_cap_min below the measured requirement; truncated models are "
+        "then recorded with stop_reason=time_cap and are not comparable with converged ones",
+    )
+    ap.add_argument(
+        "--base_cap_min",
+        type=float,
+        default=None,
+        help="per-model wall cap in H100-equivalent minutes; raised to what --D needs "
+        "unless --strict_cap. Omit it for the measured, D-scaled budget",
     )  # per-model cap, H100-equiv min (x2.5 on V100)
     ap.add_argument(
         "--model_max_min", type=float, default=None
@@ -1123,17 +1152,21 @@ def main():
     import torch as _t
 
     gpu = _t.cuda.get_device_name(0) if _t.cuda.is_available() else "cpu"
-    gpu_factor = (
-        5.0 if "V100" in gpu else 1.0
-    )  # V100 ~8x slower on compute (measured); 5x end-to-end
-    if args.base_cap_min is not None:
-        cap_min = args.base_cap_min * gpu_factor
-    elif args.model_max_min is not None:
+    # The cap now mentions D. It used to be a flat 20 H100-minutes whatever the training
+    # set size, so the same number governed D=10k and D=300k, where one epoch costs
+    # thirty times as much -- which is how six of eight architectures in one arm reached
+    # 5-112 of a requested 300 epochs. --model_max_min is still an absolute override and
+    # is honoured as given.
+    if args.model_max_min is not None and args.base_cap_min is None:
         cap_min = args.model_max_min
+        print(
+            f"  GPU={gpu} -> per-model cap={cap_min:.0f}min (--model_max_min, as given)", flush=True
+        )
     else:
-        cap_min = 20.0 * gpu_factor
+        cap_min = per_model_cap_min(args.D, gpu, args.base_cap_min or 0.0, strict=args.strict_cap)
     print(
-        f"  GPU={gpu} factor={gpu_factor} -> per-model cap={cap_min:.0f}min; full_control={args.full_control}",
+        f"  GPU={gpu} ({gpu_class(gpu)}) D={args.D:,} -> per-model cap={cap_min:.0f}min; "
+        f"full_control={args.full_control}",
         flush=True,
     )
     tr_s, tr_y, va_s, va_y = load_chr_train_pool(
@@ -1616,15 +1649,19 @@ def main():
                 "val_pearson_per_col": vr_cols,
                 "val_pearson_diff": vr_diff,
                 "val_mse": info.get("best_val_mse"),
-                "epochs_trained": info.get("epochs_trained"),
-                # Truncation, stated rather than inferred. `epochs_trained` on its own made a
-                # run stopped by the 300-minute cap at epoch 5 indistinguishable from one that
-                # converged at epoch 5, and both were reported as results.
-                "epochs_requested": info.get("epochs_requested", tc.get("epochs")),
-                "time_cap_s": info.get("time_cap_s", cap_min * 60),
-                "stop_reason": info.get("stop_reason"),
-                "truncated_by_time": info.get("truncated_by_time"),
-                "train_time_sec": time.time() - t0,
+                # Truncation, stated rather than inferred, in the shared vocabulary
+                # (albench/core/run_status.py): epochs_trained, epochs_requested,
+                # time_cap_s, train_time_sec, stop_reason, truncated_by_time, cap_hit,
+                # converged -- each tri-state field None when the loop could not say.
+                # `epochs_trained` on its own made a run stopped by the 300-minute cap at
+                # epoch 5 indistinguishable from one that converged at epoch 5, and both
+                # were reported as results.
+                **stop_fields(
+                    info,
+                    elapsed_s=time.time() - t0,
+                    cap_s=cap_min * 60,
+                    epochs_requested=tc.get("epochs"),
+                ),
                 "gpu": gpu,
                 "source": p["source"],
                 "harness": args.harness,

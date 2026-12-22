@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from albench.core.holdouts import TEST_CHROMS, VAL_CHROMS  # re-exported; see that module
 from albench.reservoir.base import ReservoirSampler
 
 logger = logging.getLogger(__name__)
@@ -42,8 +43,6 @@ logger = logging.getLogger(__name__)
 # Held out everywhere else in the project: chr7+chr13 are the test chromosomes and
 # chr19/21/X are the validation chromosomes. A training reservoir that sampled
 # these would leak, and accessibility peaks are genomic, so the risk is real.
-TEST_CHROMS = ("chr7", "chr13")
-VAL_CHROMS = ("chr19", "chr21", "chrX")
 
 PARTITIONS = {
     "shared_open_both": "shared_open_both.bed",

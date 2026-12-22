@@ -865,9 +865,19 @@ def oct25b_cards(d: dict) -> list[dict]:
         ]
         if Cv:
             pts.append(
-                "Training is not cut short at any size: "
+                # The claim is now conditional on the unknown fraction, because it used
+                # to be made ON TOP of it: a run whose stopping reason could not be
+                # determined counted as "stopped by patience", so a cell where most
+                # models had been guillotined still read as converged here.
+                (
+                    "Training is not cut short at any size: "
+                    if all(v.get("unknown", 0) == 0 for v in Cv.values())
+                    else "How training stopped, with the fraction whose stopping reason the run did not record: "
+                )
                 + "; ".join(
-                    f"{int(k) // 1000}k {v['stopped_by_patience']:.0%} of models stop by patience, {v['cap_hit']:.0%} hit the time cap (median {v['median_epochs']:.0f} of {v['median_planned']:.0f} planned epochs)"
+                    f"{int(k) // 1000}k {v['stopped_by_patience']:.0%} of models stop by patience, {v['cap_hit']:.0%} hit the time cap"
+                    + (f", {v['unknown']:.0%} UNKNOWN" if v.get("unknown", 0) else "")
+                    + f" (median {v['median_epochs']:.0f} of {v['median_planned']:.0f} planned epochs)"
                     for k, v in Cv.items()
                 )
                 + "."
@@ -1843,9 +1853,11 @@ def build_assumptions(d: dict) -> list[dict]:
     ev = lambda k: ch[k]["ev"]  # noqa: E731
     g = lambda grp, label: d.get("program_status", {}).get("groups", {}).get(label, {})  # noqa: E731
     prog = lambda label: (
-        lambda x: f"{x.get('done', 0)} of {x.get('total', 0)} done, {x.get('running', 0)} running"
-        if x
-        else "not started"
+        lambda x: (
+            f"{x.get('done', 0)} of {x.get('total', 0)} done, {x.get('running', 0)} running"
+            if x
+            else "not started"
+        )
     )(g(None, label))
     rows = [
         # --- model side

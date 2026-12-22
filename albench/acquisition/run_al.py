@@ -34,84 +34,85 @@ import time
 
 import numpy as np
 
-METHODS = (
+#: Rules the study has run end to end. Their absence is a broken install, not a choice.
+REQUIRED_METHODS = (
     "random",
     "epistemic",
     "badge",
     "badge_epistemic_only",
     "badge_kmeanspp_only",
     "batchbald",
-    # Added 2026-11-24. The first three were registered as strategies but were never
-    # reachable from the AL loop, so no arm had ever run them end to end.
     "activity_normalized",
     "diversity_kmeans",
     "unc_then_diverse",
     "expected_activity",
-    # Added 2026-11-25. Coverage as a CONSTRAINT rather than a side effect of a ranking:
-    # `coverage_random` is a pure prior over the predicted-activity range with no model
-    # uncertainty in it, and is the control that says whether uncertainty adds anything
-    # once the activity profile is matched.
     "coverage_random",
     "coverage_epistemic",
 )
 
 
-def build_acq(method: str, seed: int, oversample: float = 4.0):
-    """The method, and for BADGE the two controls that let a gain be attributed."""
-    from albench.acquisition.badge import (
-        BADGEAcquisition,
-        EpistemicOnlyAcquisition,
-        KMeansPPOnlyAcquisition,
-    )
-    from albench.acquisition.batchbald import BatchBALDAcquisition
-    from albench.acquisition.random_acq import RandomAcquisition
-    from albench.acquisition.uncertainty import UncertaintyAcquisition
+def _methods() -> tuple[str, ...]:
+    """Every acquisition rule, taken from the registry -- there is no second list.
 
-    if method == "random":
-        return RandomAcquisition(seed=seed)
-    if method == "epistemic":
-        return UncertaintyAcquisition()
-    if method == "badge":
-        return BADGEAcquisition(seed=seed)
-    if method == "badge_epistemic_only":
-        return EpistemicOnlyAcquisition(seed=seed)
-    if method == "badge_kmeanspp_only":
-        return KMeansPPOnlyAcquisition(seed=seed)
-    if method == "batchbald":
-        return BatchBALDAcquisition(seed=seed)
-    if method == "activity_normalized":
-        # The CONTROL for plain `epistemic`, and the reason it matters: activities are
-        # log2FC, and in regression the absolute error grows with the magnitude of the
-        # prediction, so ranking by raw ensemble spread partly re-ranks by activity.
-        # Arm B is consistent with exactly that -- epistemic selected a label mean of
-        # 2.38 against a pool mean of 1.21 on motif_shared_core. This scores each
-        # candidate by how far its uncertainty sits ABOVE the trend at its own activity
-        # level, so "genuinely ambiguous" is separated from "merely active". If it
-        # matches random, epistemic's gain was an activity gain.
-        from albench.acquisition.uncertainty_variants import (
-            ActivityNormalisedUncertaintyAcquisition,
+    There used to be two tables. ``ACQ_REGISTRY`` and this module's ``METHODS`` shared
+    only six names: six registered methods were unreachable from the AL loop, and six
+    methods the study actually runs (``epistemic``, ``activity_normalized``,
+    ``coverage_random``, ``coverage_epistemic``, ``expected_activity``,
+    ``unc_then_diverse``) were absent from the registry, so they could not be swept and
+    ``albench list`` did not show them. One class even had two spellings, one per table.
+
+    That is not a bug with one instance. It produced a real one downstream: a readout
+    regex built from a hand-kept copy of this list filed ``coverage_random`` as rule
+    ``random`` -- inside the control it is supposed to be compared against -- and
+    dropped four live methods with no counter. Deriving the list closes the class.
+    """
+    from albench.core.registry import acq_names
+
+    names = acq_names()
+    # The registry's own bootstrap logs and SWALLOWS an import failure so one broken
+    # strategy cannot hide the rest -- which would leave this list silently short, i.e.
+    # the same class of silent failure in a new place. Name the rules the study runs and
+    # refuse to start without them, rather than offering a quietly truncated --method.
+    missing = [m for m in REQUIRED_METHODS if m not in names]
+    if missing:
+        raise SystemExit(
+            f"the acquisition registry is incomplete: {missing} did not register. "
+            "albench.core.registry._bootstrap logs the import error as a warning and "
+            "continues; re-run with logging at WARNING to see which import failed."
         )
+    return names
 
-        return ActivityNormalisedUncertaintyAcquisition(seed=seed)
-    if method == "diversity_kmeans":
-        from albench.acquisition.diversity import DiversityAcquisition
 
-        return DiversityAcquisition(seed=seed)
-    if method == "unc_then_diverse":
-        # Uncertainty picks what is worth labelling, farthest-point picks which of those,
-        # both in whatever --embed-layer the caller chose. --oversample is the mixing knob.
-        from albench.acquisition.hybrid import UncertaintyThenDiversityAcquisition
+METHODS = _methods()
 
-        return UncertaintyThenDiversityAcquisition(oversample=oversample, seed=seed)
-    if method == "expected_activity":
-        from albench.acquisition.ensemble_acq import ExpectedActivityAcquisition
 
-        return ExpectedActivityAcquisition(seed=seed)
-    if method in ("coverage_random", "coverage_epistemic"):
-        from albench.acquisition.coverage import ActivityCoverageAcquisition
+def build_acq(method: str, seed: int, oversample: float = 4.0, **params):
+    """Construct the rule from its registry Spec, with its declared parameters.
 
-        return ActivityCoverageAcquisition(seed=seed, within=method.split("_", 1)[1])
-    raise ValueError(f"unknown method {method!r}; have {METHODS}")
+    ``oversample`` stays an explicit argument because it is an existing command line;
+    it is forwarded as the declared parameter of the one rule that has it.
+    """
+    from albench.core.registry import get_acq
+
+    spec = get_acq(method)
+    if "oversample" in spec.params and "oversample" not in params:
+        params["oversample"] = oversample
+    return spec.build(seed=seed, **params)
+
+
+def _acq_params_used(method: str, seed: int, oversample: float, overrides: dict) -> dict:
+    """The rule's declared parameters as actually resolved, defaults included."""
+    from albench.core.registry import get_acq
+
+    spec = get_acq(method)
+    used = {k: p.default for k, p in spec.params.items()}
+    if "oversample" in used and "oversample" not in overrides:
+        used["oversample"] = oversample
+    for k, v in overrides.items():
+        if k not in spec.params:
+            raise SystemExit(f"{method}: unknown --acq-param {k!r}. Tunable: {sorted(spec.params)}")
+        used[k] = spec.params[k].coerce(v)
+    return {"canonical_name": spec.name, "seed": int(seed), **used}
 
 
 def main() -> None:
@@ -144,8 +145,24 @@ def main() -> None:
         default=4.0,
         help="unc_then_diverse: shortlist size as a multiple of the batch (1 = pure uncertainty)",
     )
+    ap.add_argument(
+        "--acq-param",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a declared parameter of the chosen rule, repeatable "
+        "(e.g. --acq-param n_strata=20). `albench list --kind acquisition` prints every "
+        "parameter, its default and its help; an undeclared key is refused rather than "
+        "ignored.",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    acq_params = {}
+    for item in a.acq_param:
+        if "=" not in item:
+            raise SystemExit(f"--acq-param expects KEY=VALUE, got {item!r}")
+        _k, _v = item.split("=", 1)
+        acq_params[_k] = _v
 
     z = np.load(a.pool, allow_pickle=True)
     seqs = np.array([str(s) for s in z["sequences"]], dtype=object)
@@ -213,7 +230,7 @@ def main() -> None:
                 "the bank has one member, so epistemic uncertainty is identically zero "
                 "and every candidate would score the same; train more seeds first"
             )
-        acq = build_acq(a.method, a.seed, a.oversample)
+        acq = build_acq(a.method, a.seed, a.oversample, **acq_params)
         cands = [str(s) for s in seqs[cand_idx]]
         pick_local = np.asarray(acq.select(bank, cands, a.select))
         extra = {"n_informative_": getattr(acq, "n_informative_", None)}
@@ -267,6 +284,11 @@ def main() -> None:
         # A hybrid quoted without its oversample is not a reproducible rule: at 1 it
         # is plain uncertainty, at the pool ratio it is plain farthest-point.
         "oversample": float(a.oversample) if a.method == "unc_then_diverse" else None,
+        # Every knob the rule was built with, resolved against the registry defaults, so
+        # the file says for ever which rule this was and not merely its name. Parameters
+        # get stamped into output artefacts (AGENTS.md); a rule quoted without them is
+        # not reproducible.
+        "acq_params": _acq_params_used(a.method, a.seed, a.oversample, acq_params),
         "bank_head": a.bank_head or "scalar",
         **extra,
     }

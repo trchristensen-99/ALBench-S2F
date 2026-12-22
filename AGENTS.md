@@ -39,7 +39,16 @@ error tells you how to obtain each file.
 reproducibility. **It is not the API and not a style model.** New shared code goes
 in `albench/`.
 
-## Acquisition methods, and why the controls are not optional
+## Acquisition methods: one table, and why the controls are not optional
+
+**`albench/core/registry.py` is the only acquisition table.** `albench.acquisition.run_al.METHODS`
+is derived from it (`registry.acq_names()`), so a method registered there is runnable from the AL
+loop, sweepable, printed by `albench list`, and parseable by the readouts — with one edit. There
+used to be two tables that shared six names; six registered methods were unreachable from the loop,
+six methods the study runs were absent from the registry, and one class had a different spelling in
+each. That produced a real bug downstream: a readout regex built from a hand-kept copy of the list
+filed `coverage_random` as rule `random`, inside the control it is compared against. A rule with two
+historical spellings is ONE Spec plus an entry in `ACQ_ALIASES`, never a second Spec.
 
 BADGE and BatchBALD both have failure modes that return a full, plausible batch while
 actually selecting at random, with nothing in the output to say so:
@@ -107,8 +116,30 @@ Students that learn only from the training set (the menu, the published MPRA-Leg
   `scripts/slice_replicate_pools.py`). Every size inside a pool is a prefix of the next, so a size comparison varies only the
   amount of data. `k562_cumulative/` is legacy: its sizes are separate draws (and for genomic the sizes differ in label
   distribution), so it only reproduces old results; set `HP_REQUIRE_NESTED=1` to make the loader refuse it.
-- **Chromosome holdouts are real.** chr7/chr13 are test, chr19/21/X are validation.
-  Any strategy that touches genomic sequence must exclude them. Check this.
+- **Chromosome holdouts are real, and absolute.** chr7/chr13 are test, chr19/21/X are
+  validation. The five names live in `albench/core/holdouts.py`; import them, do not
+  re-type them — every time they were re-typed one copy came out short, which is how
+  `zoonomia` drew 7.37% of its regions from validation chromosomes while
+  `zoonomia_orthologs` did not. **Validation is never carved at random out of the
+  training pool.** `load_chr_train_pool` refuses that (it put 874 of 1,000 D=10k
+  validation rows into the D=30k training set, as well as selecting on training
+  chromosomes); `--unsafe_random_val_carve` exists only to reproduce a pre-2026-12-22
+  number and stamps `val_protocol=per_combo_10pct` so such a run can never be mixed with
+  the others. Check the holdout with a measurement — `assert_no_heldout_chroms` on the
+  chromosome column, and the train/val sequence-overlap guard the loader already runs —
+  not by reading the sampler's default.
+- **A run says why it stopped.** `albench/core/run_status.py` defines the one vocabulary:
+  `stop_reason` ∈ {`completed`, `early_stop`, `time_cap`, `asked_to_stop`, `paused`,
+  `unknown`}, written by whoever ran the epoch loop, plus the tri-state
+  `cap_hit`/`truncated_by_time`/`converged` derived from it. **`unknown` is a value, not
+  an absence**, and `None` is not `False`: the hand-rolled `cap_hit` it replaces reported
+  `False` for a run whose epoch count was unknown, so a run guillotined at the full 7200s
+  of a 7200s cap was filed as "stopped by patience" all the way into the Evidence Ledger.
+  Writers call `stop_fields(...)`; readers call `classify(...)` and count the unknowns.
+  The per-model wall budget comes from `albench/core/time_budget.py` and scales with `D`
+  — a flat cap sized at 10k truncated 6 of 8 architectures at the top sizes. Long jobs
+  pass `--requeue` for stop-and-reload (checkpoint per epoch, `SIGUSR1` → pause →
+  `scontrol requeue`), so a `slow_nice` preemption resumes rather than losing the model.
 - **Reservoirs are generated at 1M+ scale.** A per-sequence Python loop that is fine
   at n=1,000 will not finish at n=1,000,000. Vectorise.
 - **Parameters get stamped into output artefacts.** Do not remove that; we have been

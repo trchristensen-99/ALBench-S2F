@@ -133,12 +133,18 @@ def main() -> None:
     from albench.arch_search.arch_autoresearch import pear, predict_rc, train_one
     from albench.arch_search.train_generated import one_hot
     from albench.arch_search.validate import build_and_check
+    from albench.core.run_status import stop_fields
 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     k, n = (int(x) for x in args.shard.split("/"))
     menu = json.load(open(args.menu))
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
+    # NOT switched to albench.core.time_budget on purpose: AGENTS.md keeps this script
+    # frozen so the October runs reproduce, and changing the budget would change what it
+    # reproduces. orchestration/menu_retrain.py is the live copy and does scale the cap
+    # with D. The stop_reason/cap_hit block below IS updated, because it only changes
+    # what the run RECORDS about itself, not what it trains.
     cap_min = args.base_cap_min * (
         5.0 if "V100" in gpu else (8.0 if ("MIG" in gpu.upper() or "1g.12gb" in gpu) else 1.0)
     )  # a MIG slice is about 1/7 of an H100
@@ -382,13 +388,16 @@ def main() -> None:
                 "best_val_pearson": vr,
                 "test_oracle_pearson": tr_,
                 "val_mse": info.get("best_val_mse"),
-                "epochs_trained": info.get("epochs_trained"),
-                "train_time_sec": time.time() - t0,
                 "gpu": gpu,
                 "D": args.D,
-                "cap_hit": bool(
-                    info.get("epochs_trained", 0) and (time.time() - t0) > cap_min * 60 * 0.98
-                ),
+                # epochs_trained / epochs_requested / time_cap_s / train_time_sec /
+                # stop_reason / truncated_by_time / cap_hit / converged, in one
+                # vocabulary (albench/core/run_status.py). The hand-rolled cap_hit this
+                # replaces read `bool(info.get("epochs_trained", 0) and ...)`, so a
+                # run with an unknown epoch count -- a model-written train() -- reported
+                # cap_hit=False and was then filed as "stopped by patience" all the way
+                # into the Evidence Ledger.
+                **stop_fields(info, elapsed_s=time.time() - t0, cap_s=cap_min * 60),
             }
             if args.val_cache:
                 meta["val_cache"] = {

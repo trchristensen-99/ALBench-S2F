@@ -969,6 +969,16 @@ class PhylogeneticZoonomiaSampler(ReservoirSampler):
             ccre[keep],
             phylop[keep],
         )
+        # The holdout, measured on what survived rather than assumed from the default.
+        # `exclude_chroms` defaults to the validation trio alone because chr7/chr13 are
+        # "already excluded upstream" -- an assumption about an asset file that nothing
+        # checked. The same assumption, made once in `zoonomia` and not in
+        # `zoonomia_orthologs`, is how 7.37% of one reservoir's regions came from
+        # validation chromosomes. A rebuilt rate file, or a caller passing a narrower
+        # exclude_chroms=, now fails here instead of in the results.
+        from albench.core.holdouts import assert_no_heldout_chroms
+
+        assert_no_heldout_chroms(chrom, "PhylogeneticZoonomiaSampler rate file")
         # Rates are per-position probabilities; guard against NaN from unaligned bases.
         rates = np.nan_to_num(rates, nan=0.0)
         excluded = np.asarray(z["excluded_chroms"]).astype(str).tolist()

@@ -105,12 +105,16 @@ def build_regime(args, patience: int, min_delta: float, battery_prov: dict) -> d
         "early_stop_patience": int(patience),
         "min_delta": float(min_delta),
         "metric_for_best": "pearson_r",
+        # The protocol is part of the regime key, so a directory whose numbers came from
+        # the unsafe random carve can never be silently extended with chromosome-held-out
+        # ones. `per_combo_10pct` is retained as the name of the broken path so old
+        # regime.json files still key the same way.
         "val_protocol": (
             "reservoir_val_chr_heldout"
             if getattr(args, "reservoir_val_cache", None)
-            else "chr_val"
-            if getattr(args, "chr_val", False)
             else "per_combo_10pct"
+            if getattr(args, "unsafe_random_val_carve", False)
+            else "chr_val"
         ),
         "oracle_id": battery_prov["oracle_id"],
         "test_set_version": battery_prov["test_set_version"],
@@ -214,19 +218,25 @@ def load_chr_train_pool(
     val_frac: float = 0.1,
     seed: int = 0,
     reservoir_cache: str | Path | None = None,
-    chr_val: bool = False,
+    chr_val: bool = True,
     reservoir_val_cache: str | Path | None = None,
+    unsafe_random_val_carve: bool = False,
 ):
-    """Load chr-train pool with oracle labels; carve out val.
+    """Load chr-train pool with oracle labels; validation is chromosome-segregated.
 
     Returns (train_seqs, train_labels, val_seqs, val_labels) — all oracle labels.
 
-    When chr_val=False (default), val = 10% random holdout from the training pool.
-    When chr_val=True, val = real chr19+21+X genomic sequences from
-    outputs/chr_split_cache/chr_val_ref_only.npz (the "production" val protocol).
-    For genomic-based strategies this matches what's used at inference time.
-    For synthetic strategies (e.g. random, motif_planted) chr_val still works —
-    train comes from the reservoir cache, val from real chr-val.
+    Validation is ALWAYS held out by chromosome. The training pool is drawn from the
+    non-held-out chromosomes (or from reservoir sequences derived from them) and the
+    validation set is real chr19+21+X — either the canonical
+    ``outputs/chr_split_cache/chr_val_ref_only.npz`` (``chr_val=True``, the default) or
+    a transform-matched chr19/21/X pool passed as ``reservoir_val_cache``.
+
+    ``chr_val=False`` used to carve 10% of the TRAINING POOL at random, which puts
+    training-chromosome sequences in validation and, size to size, moved rows across
+    the boundary (see the refusal below for the measurement). That path is now refused;
+    ``unsafe_random_val_carve=True`` is the explicit, stamped opt-out that exists only
+    to reproduce an old number, and such a run is not comparable with the study's.
     """
     if reservoir_cache is not None:
         cache_path = Path(reservoir_cache)
@@ -408,26 +418,47 @@ def load_chr_train_pool(
         train_seqs = [str(s) for s in seqs]
         train_labels = labels.astype(np.float32)
         print(f"  Train={len(train_seqs):,}  Val(chr19+21+X)={len(val_seqs):,}")
-    else:
-        # 10% holdout for val (legacy / synthetic-strategy path)
+    elif not unsafe_random_val_carve:
+        # THE RANDOM CARVE IS REFUSED. Two separate defects, one branch.
         #
-        # THIS BRANCH UNDOES THE NESTING the subsample above went to such trouble to
-        # provide. The permutation prefix at D is nested by construction, but the carve
-        # here re-permutes over len(seqs) == D, so a different D splits the SAME prefix
-        # at a different place. Measured on genomic_d300000.npz at seed 0: of the 9,000
-        # training rows at D=10k only 8,129 are still training rows at D=30k, the two
-        # validation sets share 126 of 1,000, and 874 of the D=10k validation rows are
-        # D=30k TRAINING rows. A size comparison down this branch therefore varies which
-        # data and which val set, not only how much data -- so it is not the nested
-        # comparison the pools exist to support. chr_val=True (what every live trainer
-        # passes) keeps the whole prefix for training and does not have this problem.
-        if D is not None:
-            print(
-                f"  WARNING chr_val=False: the {val_frac:.0%} val carve is re-drawn over "
-                f"D={D:,}, so this size is NOT nested inside a larger D (train and val "
-                "both move). Pass chr_val=True for a nested size comparison.",
-                flush=True,
-            )
+        # (1) It breaks the chromosome holdout. The carve draws the validation set from
+        #     the TRAINING pool, i.e. from chr1-6/8-12/14-18/20/22 -- so validation is
+        #     not held out by chromosome at all, and a model is selected on the same
+        #     chromosomes it trained on. chr7/chr13 are test, chr19/21/X validation, and
+        #     the holdout is absolute (AGENTS.md).
+        #
+        # (2) It undoes the nesting the subsample above goes to such trouble to provide.
+        #     The permutation prefix at D is nested by construction, but the carve
+        #     re-permutes over len(seqs) == D, so a different D splits the SAME prefix at
+        #     a different place. Measured on genomic_d300000.npz at seed 0: of the 9,000
+        #     training rows at D=10k only 8,129 are still training rows at D=30k; the two
+        #     validation sets share 126 of 1,000; and 874 of the 1,000 D=10k VALIDATION
+        #     rows are D=30k TRAINING rows. A size comparison down this branch varies
+        #     which data and which val set, not only how much data.
+        raise SystemExit(
+            "chr_val=False carves the validation set at random out of the TRAINING pool.\n"
+            "  * It is not chromosome-segregated: val comes from the training chromosomes, "
+            "so a model is selected on chromosomes it trained on (chr7/13 are test, "
+            "chr19/21/X validation, and the holdout is absolute -- AGENTS.md).\n"
+            "  * It is not nested: measured on genomic_d300000.npz seed 0, only 8,129 of "
+            "9,000 D=10k training rows are still training rows at D=30k, the two val sets "
+            "share 126 of 1,000, and 874 of 1,000 D=10k VALIDATION rows are D=30k "
+            "TRAINING rows.\n"
+            "Use the default chr_val=True (real chr19+21+X), or pass a transform-matched "
+            "chr19/21/X pool as reservoir_val_cache=. To reproduce an old number from the "
+            "broken path, pass unsafe_random_val_carve=True (--unsafe_random_val_carve); "
+            "it is stamped into the run and is NOT comparable with the study's numbers."
+        )
+    else:
+        # Deliberate, flagged, and not comparable -- kept only so a pre-2026-12-22 number
+        # can be reproduced. See the refusal above for what is wrong with it.
+        print(
+            "  !!! UNSAFE RANDOM VAL CARVE: validation is drawn from the TRAINING "
+            f"chromosomes ({val_frac:.0%} of D={len(seqs):,}), not held out by "
+            "chromosome, and not nested across D. This run is not comparable with the "
+            "study's numbers.",
+            flush=True,
+        )
         rng2 = np.random.default_rng(seed + 1)
         perm = rng2.permutation(len(seqs))
         n_val = int(val_frac * len(seqs))
@@ -437,7 +468,7 @@ def load_chr_train_pool(
         val_labels = labels[val_idx].astype(np.float32)
         train_seqs = [str(s) for s in seqs[train_idx]]
         train_labels = labels[train_idx].astype(np.float32)
-        print(f"  Train={len(train_seqs):,}  Val(10% holdout)={len(val_seqs):,}")
+        print(f"  Train={len(train_seqs):,}  Val(UNSAFE random carve)={len(val_seqs):,}")
     # The one invariant every val branch must satisfy. It is checked here, once, because a
     # mismatch is otherwise invisible until a model's first validation epoch -- and there it
     # reads as a bug in the model, not in the data, so it was blamed on the proposer for days.
@@ -447,6 +478,27 @@ def load_chr_train_pool(
         raise SystemExit(
             f"train labels have {_tc} condition(s) but val labels have {_vc}; no model can be "
             f"selected against a different set of conditions than it was trained on."
+        )
+
+    # The holdout, measured rather than assumed. The chromosome filters live in the
+    # SAMPLERS, and every leak this study has found got past a correct-looking filter:
+    # `zoonomia` drew 7.37% of its regions from validation chromosomes while
+    # `zoonomia_orthologs` did not, and `mutagenesis base=zoonomia` perturbed validation
+    # CREs through a second reader of the same asset. Comparing the strings that actually
+    # came back catches all of those by their effect, at one set build per run.
+    from albench.core.holdouts import overlap
+
+    n_shared, _shared = overlap(train_seqs, val_seqs)
+    _tol = int(os.environ.get("HP_ALLOW_TRAIN_VAL_OVERLAP", "0") or 0)
+    print(f"  train/val sequence overlap: {n_shared:,} of {len(val_seqs):,} val rows")
+    if n_shared > _tol:
+        raise SystemExit(
+            f"{n_shared:,} of {len(val_seqs):,} validation sequences are ALSO in the "
+            f"training set. Validation is chr19/21/X and training must not touch it; an "
+            f"exact-string overlap means either the reservoir drew from a validation "
+            f"chromosome (the zoonomia failure mode) or a derived strategy regenerated a "
+            f"validation sequence. Fix the sampler, or set "
+            f"HP_ALLOW_TRAIN_VAL_OVERLAP=<n> to proceed with the leak on the record."
         )
     return train_seqs, train_labels, val_seqs, val_labels
 
@@ -1176,8 +1228,9 @@ def run_search(args):
         val_frac=0.1,
         seed=args.data_seed,
         reservoir_cache=getattr(args, "reservoir_cache", None),
-        chr_val=getattr(args, "chr_val", False),
+        chr_val=getattr(args, "chr_val", True),
         reservoir_val_cache=getattr(args, "reservoir_val_cache", None),
+        unsafe_random_val_carve=getattr(args, "unsafe_random_val_carve", False),
     )
     test_seqs, test_oracle, test_true = load_chr_test_genomic()
 
@@ -1884,9 +1937,17 @@ def main():
     ap.add_argument(
         "--chr_val",
         action="store_true",
-        help="Use real chr19+21+X as the validation set (loads from chr_val_ref_only.npz) "
-        "instead of a 10%% random holdout from train. Use this for genomic-based "
-        "strategies so val matches the production protocol.",
+        default=True,
+        help="DEPRECATED, now the default and the only safe setting: validation is real "
+        "chr19+21+X (chr_val_ref_only.npz). Kept so existing command lines keep working.",
+    )
+    ap.add_argument(
+        "--unsafe_random_val_carve",
+        action="store_true",
+        help="Carve validation at random out of the TRAINING pool instead of holding out "
+        "chr19/21/X. Breaks the chromosome holdout AND the nesting across D (874 of 1,000 "
+        "D=10k val rows are D=30k TRAIN rows); exists only to reproduce a pre-2026-12-22 "
+        "number, and such a run is NOT comparable with the study's.",
     )
     ap.add_argument(
         "--reservoir_val_cache",
@@ -1895,8 +1956,8 @@ def main():
         help="Path to a held-out, transform-matched val npz (sequences, oracle_labels) "
         "for a non-genomic reservoir strategy — produced by applying the SAME transform "
         "to chr19/21/X backgrounds (scripts/generate_reservoir_cache.py --background_cache "
-        "chr_val_ref_only.npz). Takes precedence over --chr_val / the 10%% holdout; "
-        "subsampled to val_frac*D so val stays ~proportional to the train size.",
+        "chr_val_ref_only.npz). Takes precedence over --chr_val; subsampled to val_frac*D "
+        "so val stays ~proportional to the train size.",
     )
     ap.add_argument(
         "--early_stop_patience",

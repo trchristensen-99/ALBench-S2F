@@ -354,7 +354,11 @@ def run_ray_tune_search(args, scheduler_name: str):
         val_frac=0.1,
         seed=args.data_seed,
         reservoir_cache=getattr(args, "reservoir_cache", None),
-        chr_val=getattr(args, "chr_val", False),
+        # Chromosome-held-out validation, always. This took the default, and the default
+        # used to be the random carve out of the training pool -- so every Ray-Tune search
+        # selected on chromosomes it had trained on. See load_chr_train_pool.
+        chr_val=getattr(args, "chr_val", True),
+        unsafe_random_val_carve=getattr(args, "unsafe_random_val_carve", False),
     )
     test_seqs, test_oracle, test_true = load_chr_test_genomic()
     extra_test_sets = load_all_test_sets()

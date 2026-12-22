@@ -44,6 +44,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from albench.core.holdouts import HELD_OUT_CHROMS
 from albench.reservoir.base import ReservoirSampler
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ class ZoonomiaOrthologSampler(ReservoirSampler):
         distance: str = "all",
         min_called_frac: float = 0.95,
         max_species_per_window: int | None = None,
-        exclude_chroms: tuple[str, ...] = ("chr7", "chr13", "chr19", "chr21", "chrX"),
+        exclude_chroms: tuple[str, ...] = HELD_OUT_CHROMS,
         n_rank_windows: int = 200,
         dedupe: bool = True,
     ) -> None:

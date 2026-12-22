@@ -25,6 +25,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.getcwd())
+from albench.core.run_status import classify  # noqa: E402
 from albench.ensemble.stack import fit_zscored_stack  # noqa: E402
 
 SH = "/grid/koo/home/shared/albench/data"
@@ -110,7 +111,11 @@ def load(d, vlab=None):
             "test": t,
             "epochs": meta.get("epochs_trained"),
             "sec": meta.get("train_time_sec"),
-            "cap_hit": bool(meta.get("cap_hit")),
+            # TRI-STATE: True / False / None, where None is "nobody can say".
+            # `bool(meta.get("cap_hit"))` turned unknown into False, which is the
+            # defect this convention exists to stop (albench/core/run_status.py).
+            "cap_hit": meta.get("cap_hit"),
+            "stop_reason": classify(meta),
             "n_params": meta.get("n_params"),
         }
     for m in out.values():
@@ -159,7 +164,8 @@ def cost(ms):
         "n": len(ms),
         "mean_epochs": float(np.mean(e)) if e else None,
         "mean_sec": float(np.mean(s)) if s else None,
-        "cap_hit": int(sum(m["cap_hit"] for m in ms.values())),
+        "cap_hit": int(sum(m["cap_hit"] is True for m in ms.values())),
+        "cap_unknown": int(sum(m["cap_hit"] is None for m in ms.values())),
     }
 
 

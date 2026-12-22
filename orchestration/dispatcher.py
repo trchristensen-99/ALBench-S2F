@@ -657,9 +657,31 @@ def wall_and_budget(c: dict, qos: str, gpu: str) -> tuple[str, float]:
 def sbatch_text(c: dict, qos: str, gpu: str, migq: bool = False) -> str:
     _wall, _bud = wall_and_budget(c, qos, gpu)
     cmd = c["cmd"].replace("{BUDGET}", str(_bud))
+    # Stop-and-reload, for a trainer that asked for it with --requeue. Slurm's --requeue
+    # alone restarts the job from the beginning, so an evicted slow_nice job lost the
+    # partially-trained model it was working on; USR1 five minutes ahead lets the trainer
+    # checkpoint at the next epoch boundary and requeue itself, and the restarted job
+    # resumes that model. ONLY for commands that opt in: SIGUSR1's default disposition is
+    # Term, so sending it to a process with no handler would kill jobs that today simply
+    # run to the wall.
+    _resume = " --requeue" in f" {cmd}"
+    _sig = "\n#SBATCH --signal=B:USR1@300" if _resume else ""
+    if _resume:
+        cmd = (
+            'trap \'echo "[trap] USR1: asking the trainer to checkpoint and requeue"; '
+            'kill -USR1 "$CHILD" 2>/dev/null' + "' USR1\n"
+            f"{cmd} &\n"
+            "CHILD=$!\n"
+            # `wait` returns as soon as the trap runs, so a single wait would exit the
+            # script while the trainer was still checkpointing. Re-wait until the child
+            # is genuinely gone, and exit with ITS status.
+            "RC=0\n"
+            'while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD"; RC=$?; done\n'
+            "exit $RC\n"
+        )
     env = " ".join(f"{k}={v}" for k, v in c.get("env", {}).items())
     if qos == "mig":
-        _hdr = f"#SBATCH --partition=migq --qos={'mig' if migq else 'slow_nice'} --gres=gpu:nvidia_h100_nvl_1g.12gb:1\n#SBATCH --cpus-per-task=4 --mem=40G --time={'12:00:00' if migq else _wall} --requeue"
+        _hdr = f"#SBATCH --partition=migq --qos={'mig' if migq else 'slow_nice'} --gres=gpu:nvidia_h100_nvl_1g.12gb:1\n#SBATCH --cpus-per-task=4 --mem=40G --time={'12:00:00' if migq else _wall} --requeue{_sig}"
     else:
         # 4 CPUs and 48 GB fit the many nodes that have a free GPU but only 4 free CPUs; AlphaGenome jobs keep 8 and 90 GB
         _cm = (
@@ -667,7 +689,7 @@ def sbatch_text(c: dict, qos: str, gpu: str, migq: bool = False) -> str:
             if "bench33_ag.py" in c["cmd"]
             else "--cpus-per-task=4 --mem=48G"
         )
-        _hdr = f"#SBATCH --partition=gpuq --qos={qos} --gres=gpu:{gpu}:1\n#SBATCH {_cm} --time={_wall} --requeue"
+        _hdr = f"#SBATCH --partition=gpuq --qos={qos} --gres=gpu:{gpu}:1\n#SBATCH {_cm} --time={_wall} --requeue{_sig}"
     return f"""#!/bin/bash
 #SBATCH --job-name=d_{c["name"]}
 {_hdr}

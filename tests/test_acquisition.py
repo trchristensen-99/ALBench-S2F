@@ -121,19 +121,29 @@ def test_invalid_badge_mode_rejected():
 
 
 def test_acquisition_registry_complete():
+    """Names, not Specs: `uncertainty_mcdropout` is now an ALIAS of `epistemic`.
+
+    The registry called MC-dropout uncertainty `uncertainty_mcdropout` while every arm,
+    acq_trace and figure called it `epistemic`; the canonical name is now the one the
+    study runs, and the old spelling resolves to the same Spec. A rule with two
+    historical names is one Spec plus an alias, never two entries -- see
+    tests/test_acquisition_one_table.py.
+    """
     for name in (
         "random",
         "diversity_kmeans",
         "uncertainty_mcdropout",
+        "epistemic",
         "badge",
         "batchbald",
         "badge_epistemic_only",
         "badge_kmeanspp_only",
     ):
-        assert name in R.ACQ_REGISTRY
+        assert name in R.acq_names()
+        R.get_acq(name).build(seed=0)
 
 
-@pytest.mark.parametrize("name", sorted(R.ACQ_REGISTRY))
+@pytest.mark.parametrize("name", sorted(R.acq_names()))
 def test_acquisition_builds_and_documents_params(name):
     spec = R.get_acq(name)
     spec.build(seed=0)

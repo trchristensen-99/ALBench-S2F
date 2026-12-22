@@ -31,6 +31,8 @@ from typing import Any, Callable
 
 import numpy as np
 
+from albench.core.holdouts import HELD_OUT_CHROMS
+
 
 @dataclass
 class Context:
@@ -556,9 +558,9 @@ def _reg_baselines() -> None:
     )
 
 
-# chr7/chr13 are the test holdout, chr19/21/X the validation holdout. Named once here
-# so a derived strategy cannot enforce a different set from the sampler it derives from.
-_HOLDOUT_CHROMS = ("chr7", "chr13", "chr19", "chr21", "chrX")
+# chr7/chr13 are the test holdout, chr19/21/X the validation holdout; see
+# albench/core/holdouts.py for why it is imported rather than re-typed here.
+_HOLDOUT_CHROMS = HELD_OUT_CHROMS
 
 
 def _resolve_base_sequences(base: str, ctx: "Context", who: str) -> list[str]:
@@ -658,18 +660,45 @@ class _MutagenesisWithBase:
 
 ACQ_REGISTRY: dict[str, Spec] = {}
 
+# Second spellings of a registered method, resolved by :func:`get_acq`.
+#
+# WHY ALIASES AND NOT A SECOND ENTRY. One class had two names -- the registry called it
+# `uncertainty_activity_normalised` and the AL loop `activity_normalized` -- and the
+# registry called plain MC-dropout uncertainty `uncertainty_mcdropout` while every arm,
+# every acq_trace.json and every figure calls it `epistemic`. Registering both spellings
+# as separate Specs would recreate exactly the two-table hazard this is closing: they
+# would drift, and `albench list` would show one rule twice as if it were two. The
+# canonical name is the one the study RUNS, because that string is already stamped into
+# artefacts and parsed by the readouts; the registry spelling becomes the alias.
+ACQ_ALIASES: dict[str, str] = {}
 
-def register_acq(spec: Spec) -> Spec:
-    if spec.name in ACQ_REGISTRY:
+
+def register_acq(spec: Spec, aliases: tuple[str, ...] = ()) -> Spec:
+    if spec.name in ACQ_REGISTRY or spec.name in ACQ_ALIASES:
         raise ValueError(f"Acquisition {spec.name!r} already registered")
     ACQ_REGISTRY[spec.name] = spec
+    for a in aliases:
+        if a in ACQ_REGISTRY or a in ACQ_ALIASES:
+            raise ValueError(f"Acquisition alias {a!r} already taken")
+        ACQ_ALIASES[a] = spec.name
     return spec
 
 
+def acq_names() -> tuple[str, ...]:
+    """Every name that selects an acquisition rule, canonical spellings and aliases.
+
+    This is the single source of truth for "which rules exist". ``run_al.METHODS`` is
+    this tuple, and the readout regexes build their alternation from it, so a method
+    added here is runnable, sweepable, listable and parseable without a second edit.
+    """
+    return tuple(sorted(set(ACQ_REGISTRY) | set(ACQ_ALIASES)))
+
+
 def get_acq(name: str) -> Spec:
-    if name not in ACQ_REGISTRY:
-        raise KeyError(f"Unknown acquisition {name!r}. Available: {sorted(ACQ_REGISTRY)}")
-    return ACQ_REGISTRY[name]
+    canonical = ACQ_ALIASES.get(name, name)
+    if canonical not in ACQ_REGISTRY:
+        raise KeyError(f"Unknown acquisition {name!r}. Available: {list(acq_names())}")
+    return ACQ_REGISTRY[canonical]
 
 
 def _reg_sheet_additions() -> None:
@@ -1084,10 +1113,11 @@ def _reg_acquisition() -> None:
     from albench.acquisition.random_acq import RandomAcquisition
     from albench.acquisition.uncertainty import UncertaintyAcquisition
 
-    def _acq(name, factory, doc, group, params=None):
-        def make(seed=None, _f=factory, **kw):
+    def _acq(name, factory, doc, group, params=None, aliases=(), fixed=None):
+        def make(seed=None, _f=factory, _fixed=fixed or {}, **kw):
             # Not every acquisition class takes a seed (some are deterministic), so
             # only pass it when the constructor actually accepts one.
+            kw.update(_fixed)  # a variant's identity wins over a shared default
             sig = inspect.signature(_f)
             if "seed" in sig.parameters:
                 kw["seed"] = seed
@@ -1101,7 +1131,8 @@ def _reg_acquisition() -> None:
                 factory=make,
                 adapter=lambda s, n, ctx: s,  # acquisition is called via .select()
                 params=params or {},
-            )
+            ),
+            aliases=aliases,
         )
 
     _acq(
@@ -1118,10 +1149,14 @@ def _reg_acquisition() -> None:
         "diversity",
     )
     _acq(
-        "uncertainty_mcdropout",
+        "epistemic",
         UncertaintyAcquisition,
-        "Top-k by MC-dropout predictive uncertainty. Uncertainty only.",
+        "Top-k by the student's predictive (epistemic) uncertainty. Uncertainty only, "
+        "and the arm every mixture result is quoted against. Registered for years as "
+        "`uncertainty_mcdropout`, which is still accepted; `epistemic` is the name the "
+        "arms, the acq_trace and the figures use.",
         "uncertainty",
+        aliases=("uncertainty_mcdropout",),
     )
     _acq(
         "badge",
@@ -1202,14 +1237,136 @@ def _reg_acquisition() -> None:
         "uncertainty",
     )
     _acq(
-        "uncertainty_activity_normalised",
+        "activity_normalized",
         ActivityNormalisedUncertaintyAcquisition,
-        "Uncertainty EXCESS over the trend at that activity level. Raw uncertainty "
-        "correlates with activity in regression, so ranking by it largely re-ranks by "
-        "activity; this bins by predicted activity, takes a robust centre and spread "
-        "per bin, and scores the standardised residual -- the Pareto frontier of "
-        "uncertain-for-their-activity rather than merely active.",
+        "Uncertainty EXCESS over the trend at that activity level, and the CONTROL for "
+        "`epistemic`. Raw uncertainty correlates with activity in regression, so ranking "
+        "by it largely re-ranks by activity; this bins by predicted activity, takes a "
+        "robust centre and spread per bin, and scores the standardised residual. If it "
+        "matches random, epistemic's gain was an activity gain -- which is what the "
+        "Dec-8 readout found (0.5369 OOD against random's 0.5636).",
         "uncertainty",
+        {
+            "n_bins": Param(20, "predicted-activity bins the residual is taken within"),
+            "min_per_bin": Param(20, "bins thinner than this are merged with a neighbour"),
+        },
+        aliases=("uncertainty_activity_normalised",),
+    )
+
+    # --- rules the study RUNS that had code but no Spec -----------------------------
+    # Each of these was reachable only from run_al's own if/elif, so it could not be
+    # swept, did not appear in `albench list`, and had no declared parameters: the
+    # `unc_then_diverse` oversample and the coverage `n_strata` were command-line-only
+    # numbers that no sweep could reach. AGENTS.md: if it is not in `params`, nobody can
+    # sweep it, "and that is the whole point".
+    from albench.acquisition.coverage import ActivityCoverageAcquisition
+    from albench.acquisition.ensemble_acq import (
+        EnsembleAcquisition,
+        ExpectedActivityAcquisition,
+    )
+    from albench.acquisition.hybrid import UncertaintyThenDiversityAcquisition
+
+    _acq(
+        "expected_activity",
+        ExpectedActivityAcquisition,
+        "Rank by the ensemble's PREDICTED activity, with no uncertainty term. The "
+        "exploitation arm: it asks what a corpus of confidently-high sequences is worth "
+        "against a corpus of informative ones.",
+        "activity",
+        {
+            "objective": Param(
+                "maximize",
+                "maximize | minimize | extreme (both tails)",
+                choices=("maximize", "minimize", "extreme"),
+            )
+        },
+    )
+    _acq(
+        "unc_then_diverse",
+        UncertaintyThenDiversityAcquisition,
+        "Uncertainty shortlists, farthest-point picks the batch out of the shortlist, "
+        "both in the chosen embedding layer. `oversample` is the whole mixing axis: at "
+        "1 it IS plain uncertainty and at the pool ratio it is plain farthest-point, so "
+        "a hybrid quoted without it is not a reproducible rule.",
+        "uncertainty+diversity",
+        {
+            "oversample": Param(
+                4.0, "shortlist size as a multiple of the batch (1 = pure uncertainty)"
+            )
+        },
+    )
+    _coverage_doc = (
+        "Activity coverage as a CONSTRAINT rather than a side effect of a ranking: the "
+        "predicted-activity range is split into equal-count strata and the batch is "
+        "filled per stratum, so the corpus spans the range instead of piling into "
+        "whatever the rule happens to favour. "
+    )
+    _coverage_params = {
+        "n_strata": Param(10, "predicted-activity strata the batch is spread over"),
+    }
+    _acq(
+        "coverage_random",
+        ActivityCoverageAcquisition,
+        _coverage_doc + "Within a stratum it picks at RANDOM, so it carries no model "
+        "uncertainty at all -- the control that says whether uncertainty adds anything "
+        "once the activity profile is matched.",
+        "coverage",
+        dict(_coverage_params),
+        fixed={"within": "random"},
+    )
+    _acq(
+        "coverage_epistemic",
+        ActivityCoverageAcquisition,
+        _coverage_doc + "Within a stratum it takes the most uncertain, so it is "
+        "`epistemic` with the activity profile held fixed.",
+        "coverage",
+        dict(_coverage_params),
+        fixed={"within": "epistemic"},
+    )
+    _acq(
+        "ensemble_disagreement",
+        EnsembleAcquisition,
+        "Top-k by spread across explicit ensemble members, falling back to the "
+        "student's own uncertainty when the wrapper exposes none. Implemented and "
+        "exported since the first week and reachable from nothing until now.",
+        "uncertainty",
+    )
+
+    from albench.acquisition.combined import CombinedAcquisition
+    from albench.acquisition.prior_knowledge import PriorKnowledgeAcquisition
+
+    _acq(
+        "combined",
+        CombinedAcquisition,
+        "Weighted sum of min-max normalised uncertainty, diversity and activity-prior "
+        "scores. The explicit-weights form of the fusion that BADGE performs "
+        "implicitly, so the two can be compared at a chosen mixing ratio.",
+        "uncertainty+diversity",
+        {
+            "w_uncertainty": Param(0.5, "weight on the normalised uncertainty score"),
+            "w_diversity": Param(0.5, "weight on the normalised diversity score"),
+            "w_activity_prior": Param(0.0, "weight on the normalised activity-prior score"),
+            "target_activity": Param(
+                None, "activity the prior pulls towards; None = higher is better"
+            ),
+        },
+    )
+    _acq(
+        "prior_knowledge",
+        PriorKnowledgeAcquisition,
+        "Model-free prior: a weighted sum of activity prior, motif content and GC "
+        "distance. It uses no student at all, so it is the floor that says how much of "
+        "an acquisition gain needed a model (see the Nov-17 guidance ladder, where the "
+        "prior was worth +0.006 at 30k and nothing at 100k).",
+        "prior",
+        {
+            "w_activity_prior": Param(0.5, "weight on the predicted-activity prior"),
+            "w_motif_prior": Param(0.3, "weight on motif content"),
+            "w_gc_prior": Param(0.2, "weight on distance from target GC"),
+            "target_activity": Param(None, "activity the prior pulls towards; None = higher"),
+            "target_gc": Param(0.45, "GC fraction the GC prior pulls towards"),
+            "motifs": Param(None, "consensus strings to count; None = the CIS-BP default"),
+        },
     )
 
     _acq(

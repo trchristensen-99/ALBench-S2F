@@ -56,15 +56,29 @@ EXTRA_LOAD = """    extra = {}
 LABELS_ANCHOR = '    labels = {"val_labels": yva, "test_oracle": te_oracle, "test_true": te_true}\n'
 SAVE_ANCHOR = '    _atomic_savez(out / "labels.npz", **labels)\n'
 TESTLOOP_ANCHOR = '            for kk, Xk in Xsets.items():\n                res[f"test_pred_{kk}"] = predict_rc(model, Xk)\n'
+# The meta-dict anchor. It used to be the line that computed `cap_hit` by hand:
+#
+#     "cap_hit": bool(info.get("epochs_trained", 0) and (time.time() - t0) > cap_min * 60 * 0.98)
+#
+# which reported cap_hit=False for a run whose epoch count was unknown, and so filed a
+# time-killed run as "stopped by patience" all the way into the Evidence Ledger. The
+# three writers now call `stop_fields` (albench/core/run_status.py) instead, and
+# BROKEN_CAP_HIT below makes a copy that still carries the old expression fail loudly
+# here rather than quietly inherit the defect into a patched variant.
+CAP_HIT_ANCHOR = (
+    "                **stop_fields(info, elapsed_s=time.time() - t0, cap_s=cap_min * 60),\n"
+)
+BROKEN_CAP_HIT = '"cap_hit": bool(info.get("epochs_trained", 0)'
+# Same move for arch_autoresearch: its meta block also went through `stop_fields`, so
+# the old one-line `"train_time_sec": ... "gpu": gpu, "source": ...}` anchor no longer
+# exists. Anchor on the two keys that survive the change instead.
+ARCH_META_ANCHOR = '                "gpu": gpu,\n                "source": p["source"],\n'
+
 EDITS = {
     "menu": [
         ("    args = ap.parse_args()\n", ARG_LINE + "    args = ap.parse_args()\n"),
         (LOAD_ANCHOR, LOAD_ANCHOR + LOAD_BLOCK),
-        (
-            '"cap_hit": bool(info.get("epochs_trained", 0) and (time.time() - t0) > cap_min * 60 * 0.98)}\n',
-            '"cap_hit": bool(info.get("epochs_trained", 0) and (time.time() - t0) > cap_min * 60 * 0.98)}\n'
-            + META_ADD,
-        ),
+        (CAP_HIT_ANCHOR, CAP_HIT_ANCHOR + META_ADD),
         # --extra_val (cross-scoring); menu_retrain only
         ("    args = ap.parse_args()\n", EXTRA_ARG + "    args = ap.parse_args()\n"),
         (LABELS_ANCHOR, EXTRA_LOAD + LABELS_ANCHOR),
@@ -82,10 +96,7 @@ EDITS = {
     "arch": [
         ("    args = ap.parse_args()\n", ARG_LINE + "    args = ap.parse_args()\n"),
         (LOAD_ANCHOR, LOAD_ANCHOR + LOAD_BLOCK),
-        (
-            '"train_time_sec": time.time() - t0, "gpu": gpu, "source": p["source"]}\n',
-            '"train_time_sec": time.time() - t0, "gpu": gpu, "source": p["source"]}\n' + META_ADD,
-        ),
+        (ARCH_META_ANCHOR, ARCH_META_ANCHOR + META_ADD),
     ],
 }
 
@@ -95,6 +106,13 @@ def patch(path: str, kind: str) -> str:
     src = open(path).read()
     if "--val_cache" in src:
         return "already patched"
+    if BROKEN_CAP_HIT in src:
+        raise SystemExit(
+            f"{path} still computes cap_hit by hand, so a time-killed run would report "
+            "cap_hit=False and be filed as stopped-by-patience. Replace that line with "
+            "`**stop_fields(info, elapsed_s=time.time() - t0, cap_s=cap_min * 60)` "
+            "(from albench.core.run_status) and re-run; see the note on CAP_HIT_ANCHOR."
+        )
     for anchor, new in EDITS[kind]:
         n = src.count(anchor)
         if n != 1:

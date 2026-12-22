@@ -141,7 +141,24 @@ def main() -> None:
         "--base_cap_min",
         type=float,
         default=25.0,
-        help="per-model wall cap, H100-equivalent minutes (x5 on V100)",
+        help="per-model wall cap, H100-equivalent minutes (x5 on V100, x8 on a MIG "
+        "slice). 0 = scale it from --D with the measured per-epoch cost (recommended; "
+        "a flat cap sized for 10k truncates at 100k and 300k)",
+    )
+    ap.add_argument(
+        "--strict_cap",
+        action="store_true",
+        help="honour --base_cap_min even when it is below what this D needs; models that "
+        "run out of clock are then recorded with stop_reason=time_cap and are NOT "
+        "comparable with converged ones",
+    )
+    ap.add_argument(
+        "--requeue",
+        action="store_true",
+        help="stop-and-reload: checkpoint every epoch and, on SIGUSR1 (slow_nice "
+        "preemption or an approaching wall limit, via sbatch --signal=B:USR1@300), "
+        "pause the model mid-training and `scontrol requeue` the job. The requeued job "
+        "resumes that model from its last completed epoch instead of losing it.",
     )
     ap.add_argument("--max_params", type=int, default=40_000_000)
     ap.add_argument("--seq_len", type=int, default=200)
@@ -286,6 +303,8 @@ def main() -> None:
     from albench.arch_search.harness_standard import SHIFT_MAX as STD_S
     from albench.arch_search.train_generated import one_hot
     from albench.arch_search.validate import build_and_check
+    from albench.core.run_status import stop_fields
+    from albench.core.time_budget import per_model_cap_min
 
     if args.no_context:
         args.flank_ctx = args.shift_max = -1
@@ -319,13 +338,37 @@ def main() -> None:
     k, n = (int(x) for x in args.shard.split("/"))
     menu = json.load(open(args.menu))
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
-    cap_min = args.base_cap_min * (
-        5.0 if "V100" in gpu else (8.0 if ("MIG" in gpu.upper() or "1g.12gb" in gpu) else 1.0)
-    )  # a MIG slice is about 1/7 of an H100
+    cap_min = per_model_cap_min(args.D, gpu, args.base_cap_min, strict=args.strict_cap)
     print(
         f"  GPU={gpu} per-model cap={cap_min:.0f} min | menu={len(menu)} entries | shard {k}/{n} | D={args.D}",
         flush=True,
     )
+
+    # Stop-and-reload. SIGUSR1 arrives from `sbatch --signal=B:USR1@300` shortly before
+    # a slow_nice preemption or the wall limit; the handler only sets a flag, because the
+    # only safe place to stop is between epochs, where train_one has just written a
+    # checkpoint. The requeued job skips models that already have a meta and resumes the
+    # one that was interrupted from its last completed epoch, instead of losing it and
+    # starting the shard's most expensive model over.
+    _pause_now = {"flag": False}
+    if args.requeue:
+        import signal as _signal
+
+        def _on_usr1(_sig, _frm):
+            _pause_now["flag"] = True
+            print("  [USR1] pausing at the next epoch boundary and requeueing", flush=True)
+
+        _signal.signal(_signal.SIGUSR1, _on_usr1)
+
+    def _requeue_self() -> None:
+        jid = os.environ.get("SLURM_JOB_ID")
+        if not jid:
+            print("  [requeue] no SLURM_JOB_ID; exiting so a scheduler can resubmit", flush=True)
+            return
+        import subprocess
+
+        subprocess.run(["scontrol", "requeue", jid], check=False)
+        print(f"  [requeue] job {jid} requeued; checkpoints kept under {out / 'ckpt'}", flush=True)
 
     tr_s, tr_y, va_s, va_y = load_chr_train_pool(
         args.D,
@@ -571,10 +614,35 @@ def main() -> None:
             if args.smoke:
                 tc["epochs"] = 3
             t0 = time.time()
+            _ckpt = str(out / "ckpt" / mid) if args.requeue else None
+            if _ckpt:
+                os.makedirs(_ckpt, exist_ok=True)
             try:
-                model, info, used = train_one(net, Xtr, ytr, Xva, yva, tc, max_sec=cap_min * 60)
+                model, info, used = train_one(
+                    net,
+                    Xtr,
+                    ytr,
+                    Xva,
+                    yva,
+                    tc,
+                    max_sec=cap_min * 60,
+                    ckpt_dir=_ckpt,
+                    on_epoch=(lambda _ep, _v, _b: "pause" if _pause_now["flag"] else None)
+                    if args.requeue
+                    else None,
+                )
             except Exception as ex:  # noqa: BLE001 - one bad entry must not stop the shard
                 model, info, used = None, {"error": f"{type(ex).__name__}: {str(ex)[:100]}"}, None
+            if info.get("paused"):
+                # Not a failure: the checkpoint holds the model's state, so this model is
+                # neither recorded as done nor counted against --max_attempts.
+                print(
+                    f"    {mid} PAUSED at epoch {info.get('epochs_trained')}; "
+                    "checkpoint kept, requeueing",
+                    flush=True,
+                )
+                _requeue_self()
+                return
             if model is None:
                 print(f"    {mid} TRAIN-FAIL {info.get('error')}", flush=True)
                 _fail(mid, e, f"train: {info.get('error')}")
@@ -623,13 +691,16 @@ def main() -> None:
                 "best_val_pearson": vr,
                 "test_oracle_pearson": tr_,
                 "val_mse": info.get("best_val_mse"),
-                "epochs_trained": info.get("epochs_trained"),
-                "train_time_sec": time.time() - t0,
                 "gpu": gpu,
                 "D": args.D,
-                "cap_hit": bool(
-                    info.get("epochs_trained", 0) and (time.time() - t0) > cap_min * 60 * 0.98
-                ),
+                # epochs_trained / epochs_requested / time_cap_s / train_time_sec /
+                # stop_reason / truncated_by_time / cap_hit / converged, in one
+                # vocabulary (albench/core/run_status.py). The hand-rolled cap_hit this
+                # replaces read `bool(info.get("epochs_trained", 0) and ...)`, so a
+                # run with an unknown epoch count -- a model-written train() -- reported
+                # cap_hit=False and was then filed as "stopped by patience" all the way
+                # into the Evidence Ledger.
+                **stop_fields(info, elapsed_s=time.time() - t0, cap_s=cap_min * 60),
             }
             meta["harness"] = {
                 k_: os.environ.get(k_)
@@ -679,6 +750,10 @@ def main() -> None:
                 out / f"{mid}.npz", **{kk: np.asarray(x, np.float32) for kk, x in res.items()}
             )
             _atomic_write_text(out / f"{mid}_meta.json", json.dumps(meta, indent=2, default=str))
+            if _ckpt:  # the model is on disk; its resume state is now dead weight
+                import shutil
+
+                shutil.rmtree(_ckpt, ignore_errors=True)
             done += 1
             print(
                 f"    {mid} val={vr:.4f} test={tr_:.4f} {verdict.n_params:,}p {used} {info.get('epochs_trained')}ep "

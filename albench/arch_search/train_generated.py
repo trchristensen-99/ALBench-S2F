@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from albench.core.run_status import stop_fields
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "experiments"))
@@ -191,9 +193,10 @@ def main():
                 "n_params": p.get("n_params", 0),
                 "init_seed": 1000 + v,
                 "source": p["source"],
-                "train_time_sec": time.time() - t0,
                 "val_mse": info.get("best_val_mse"),
-                "epochs_trained": info.get("epochs_trained"),
+                # Shared truncation vocabulary; this trainer has no wall-clock cap, so
+                # cap_s=0 and the reason comes from the epoch loop itself.
+                **stop_fields(info, elapsed_s=time.time() - t0, cap_s=0.0),
                 "test_oracle_pearson": r,
             }
             _atomic_savez(

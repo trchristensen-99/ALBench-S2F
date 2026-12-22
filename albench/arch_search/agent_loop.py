@@ -64,6 +64,7 @@ from albench.arch_search import propose as _propose
 from albench.arch_search.arch_autoresearch import _record_failure
 from albench.arch_search.propose import CONTRACT, SYSTEM, TASK, build_arch_prompt
 from albench.arch_search.validate import build_and_check
+from albench.core.run_status import stop_fields
 
 DEFAULT_STAGES = ("propose", "code", "evaluate", "reflect")
 # ``claude -p`` returns text only, so token counts are estimates (chars / 4). The CLI also bills a
@@ -1681,8 +1682,10 @@ def _train_item(ctx: AgentCtx, plan: dict, item: dict) -> None:
         "best_val_pearson": vr,
         "test_oracle_pearson": r,
         "val_mse": info.get("best_val_mse"),
-        "epochs_trained": info.get("epochs_trained"),
-        "train_time_sec": time.time() - t0,
+        # The shared truncation vocabulary (albench/core/run_status.py). This meta used
+        # to carry `epochs_trained` alone, so a run guillotined by the wall clock read
+        # exactly like one that converged at the same epoch.
+        **stop_fields(info, elapsed_s=time.time() - t0, cap_s=h.cap_min * 60),
         "gpu": h.gpu,
         "source": item["source"],
         "harness": getattr(h, "harness", {}),

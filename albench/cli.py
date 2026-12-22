@@ -117,7 +117,7 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_list(args) -> int:
-    from albench.registry import ACQ_REGISTRY, REGISTRY
+    from albench.registry import ACQ_ALIASES, ACQ_REGISTRY, REGISTRY
 
     which = {
         "reservoir": [REGISTRY],
@@ -134,6 +134,12 @@ def cmd_list(args) -> int:
         print(f"\n{'=' * 78}\n{group.upper()}\n{'=' * 78}")
         for name, spec in items:
             print(f"\n  {name}")
+            # A rule with two spellings is ONE rule. Printing the alias under its
+            # canonical name is how `albench list` stays the answer to "what can I
+            # sweep" without the catalogue showing one method twice.
+            alt = sorted(a for a, c in ACQ_ALIASES.items() if c == name)
+            if alt:
+                print(f"      also accepted as: {', '.join(alt)}")
             for line in _wrap(spec.doc, 72):
                 print(f"      {line}")
             if spec.assets:

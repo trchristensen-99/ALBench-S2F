@@ -31,7 +31,8 @@ Usage:
   python experiments/deploy_train.py --recipe recipe.json --out_dir <cell> \\
     --D 30000 --data_seed 42 --ref_only --reservoir_cache <pool.npz> \\
     --reservoir_val_cache <val.npz> --epochs 100
-  # genomic cell: drop --reservoir_cache/--reservoir_val_cache, add --chr_val
+  # genomic cell: drop --reservoir_cache/--reservoir_val_cache (validation is
+  # chr19+21+X either way -- see load_chr_train_pool)
 """
 
 from __future__ import annotations
@@ -160,7 +161,15 @@ def main() -> None:
     ap.add_argument("--data_seed", type=int, default=42)
     ap.add_argument("--ref_only", action="store_true")
     ap.add_argument("--reservoir_cache", default=None)
-    ap.add_argument("--chr_val", action="store_true")
+    # Deprecated: chromosome-held-out validation is now the default and the only
+    # safe setting. Kept so existing command lines keep working.
+    ap.add_argument("--chr_val", action="store_true", default=True)
+    ap.add_argument(
+        "--unsafe_random_val_carve",
+        action="store_true",
+        help="carve validation at random out of the TRAINING pool; breaks the "
+        "chromosome holdout and the nesting across D, and is not comparable",
+    )
     ap.add_argument("--reservoir_val_cache", default=None)
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--early_stop_patience", type=int, default=15)
@@ -190,6 +199,7 @@ def main() -> None:
         seed=args.data_seed,
         reservoir_cache=args.reservoir_cache,
         chr_val=args.chr_val,
+        unsafe_random_val_carve=args.unsafe_random_val_carve,
         reservoir_val_cache=args.reservoir_val_cache,
     )
     test_seqs, test_oracle, test_true = load_chr_test_genomic()
