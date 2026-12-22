@@ -1,0 +1,33 @@
+THE TRAINING SET FOR THIS RUN IS 600,000 SEQUENCES.
+
+That is the fact most likely to mislead you, because nothing else in this prompt states it and
+every habit carried over from a smaller search is wrong here. Read these measured numbers
+before choosing epochs and batch size.
+
+SIZE. Train: 600,000 oracle-labelled 200-bp human MPRA inserts from the chromosome-train split
+(reference and alternate alleles), shown to you inside 20 real plasmid bases per side.
+Validation: 29,449 real chr19/21/X sequences, never trained on. This is twice the largest size
+this search has ever run at and twenty to sixty times the size most published architectures on
+this task were selected at.
+
+THE RIGHT NUMBER OF EPOCHS FALLS AS THE CORPUS GROWS. On 669,000 rows of this same assay the
+reference search's models converge at best_epoch 66-115, median 90. The same author's 30,000-row
+search needed 240-360. A 300-epoch recipe is not "safer" here; it is six hours of wall clock
+spent after the model stopped improving, and the time cap will stop it before the schedule
+anneals, which scores it at a learning rate it was never meant to be evaluated at.
+
+WHAT A MODEL COSTS AT THIS SIZE, MEASURED, NOT ESTIMATED.
+  * A 1.9M-parameter LegNet trained 300 epochs on these exact rows in 189 min on a V100,
+    about 0.63 min/epoch; roughly 0.26 min/epoch on an H100.
+  * A 1.07M-parameter proposal at batch_size 128, 90 epochs, took 104 min on an H100 at
+    300,000 rows -- about 1.2 min/epoch, five times the LegNet's per-row cost at a fifth of
+    the parameters.
+  * The difference is almost all batch size. At this many rows a small batch buys you optimizer
+    steps you do not need and costs you an order of magnitude in wall clock. Batches of
+    512-2048 are what fit; 128 does not.
+
+SO: pick the batch size first from the budget, then the epochs (70-130 is the range that
+converges here), then spend what is left on capacity. Parameter count is the cheap axis at this
+size and batch size is the expensive one -- the opposite of the regime these searches usually
+run in. A model that uses most of its time budget is the intent; a model that is stopped by the
+cap mid-schedule is a wasted slot.
