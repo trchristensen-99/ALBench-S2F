@@ -232,12 +232,30 @@ def load_chr_train_pool(
         cache_path = Path(reservoir_cache)
         z = np.load(cache_path, allow_pickle=True)
         fname = cache_path.name
-        if "k562_cumulative" in str(cache_path):
+        # Match the RESOLVED path, not the string the caller happened to type. The
+        # substring test used to run on `cache_path` as given, so the same legacy file
+        # loaded without complaint through a symlink parked under a nested-looking name,
+        # or as a bare relative filename run from inside k562_cumulative/ -- and it
+        # loaded with HP_REQUIRE_NESTED=1 set, which is the one case the flag exists for.
+        try:
+            _resolved = cache_path.resolve()
+        except OSError:  # pragma: no cover - a path we cannot stat is handled below
+            _resolved = cache_path
+        if "k562_cumulative" in str(_resolved) or "k562_cumulative" in str(cache_path):
             _why = (
                 "legacy per-size pool: sizes are independent draws, NOT prefixes of one another (genomic sizes also differ in label "
                 "distribution). Use outputs/grid_pools/k562_nested (canonical) or k562_reps (independent replicates)."
             )
-            if os.environ.get("HP_REQUIRE_NESTED") == "1":
+            # Any ordinary spelling of true, not the literal "1" alone: the refusal used
+            # to degrade silently to a warning for HP_REQUIRE_NESTED=true/yes/on, which
+            # is how most people write it and is indistinguishable in the log from
+            # having forgotten the flag.
+            if os.environ.get("HP_REQUIRE_NESTED", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            ):
                 raise RuntimeError(f"{fname}: {_why}")
             print(f"  WARNING {fname}: {_why}", flush=True)
         # Contamination guard: refuse any reservoir cache not stamped with the
@@ -392,6 +410,24 @@ def load_chr_train_pool(
         print(f"  Train={len(train_seqs):,}  Val(chr19+21+X)={len(val_seqs):,}")
     else:
         # 10% holdout for val (legacy / synthetic-strategy path)
+        #
+        # THIS BRANCH UNDOES THE NESTING the subsample above went to such trouble to
+        # provide. The permutation prefix at D is nested by construction, but the carve
+        # here re-permutes over len(seqs) == D, so a different D splits the SAME prefix
+        # at a different place. Measured on genomic_d300000.npz at seed 0: of the 9,000
+        # training rows at D=10k only 8,129 are still training rows at D=30k, the two
+        # validation sets share 126 of 1,000, and 874 of the D=10k validation rows are
+        # D=30k TRAINING rows. A size comparison down this branch therefore varies which
+        # data and which val set, not only how much data -- so it is not the nested
+        # comparison the pools exist to support. chr_val=True (what every live trainer
+        # passes) keeps the whole prefix for training and does not have this problem.
+        if D is not None:
+            print(
+                f"  WARNING chr_val=False: the {val_frac:.0%} val carve is re-drawn over "
+                f"D={D:,}, so this size is NOT nested inside a larger D (train and val "
+                "both move). Pass chr_val=True for a nested size comparison.",
+                flush=True,
+            )
         rng2 = np.random.default_rng(seed + 1)
         perm = rng2.permutation(len(seqs))
         n_val = int(val_frac * len(seqs))
