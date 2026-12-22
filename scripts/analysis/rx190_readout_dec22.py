@@ -76,6 +76,26 @@ def rule_name(r: str) -> str:
     return RULE_DISPLAY.get(r, r)
 
 
+def _expected_cells() -> set[tuple[str, str, int]]:
+    """The (reservoir, rule, replicate) cells the manifest asked for, or an empty set.
+
+    Taken from the manifest module rather than re-listed here: three naming conventions
+    have already cost this project a dead-looking run, and a readout that keeps its own
+    copy of the grid is the fourth. An import failure is not fatal -- the readout still
+    reports what it found -- but it stops claiming a denominator it cannot see.
+    """
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "rx190_manifest", os.path.join(os.path.dirname(__file__), "rx190_manifest_dec22.py")
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return {(c["reservoir"], c["rule"], c["rep"]) for c in mod.cells()}
+    except Exception as exc:  # noqa: BLE001
+        print(f"  (manifest unreadable, so 'found' has no denominator: {exc})")
+        return set()
+
+
 def load_mcb():
     spec = importlib.util.spec_from_file_location(
         "mcb155",
@@ -405,6 +425,23 @@ def main() -> None:
     print(f"\n{'=' * 104}\nRun health\n{'=' * 104}")
     done = {(s["reservoir"], s["rule"], s["rep"]) for s in statuses}
     print(f"  members found: {len(statuses)}   usable: {len(statuses) - len(dropped)}")
+    # Found is not the same as expected. The MCB blocks on (reservoir, replicate) and
+    # DROPS an incomplete block, so a grid that is three members short reads as a smaller
+    # but still coherent experiment -- the ood verdict moved between best set
+    # ['uncertainty'] and ['random', 'uncertainty'] purely on how much of the grid had
+    # landed. A count with no denominator cannot show that, so take the denominator from
+    # the one table every stage derives its task list from.
+    missing = sorted(_expected_cells() - done)
+    if missing:
+        print(
+            f"  {len(missing)} of {len(done) + len(missing)} manifest cells have NO member "
+            f"yet; every block containing one is dropped from the MCB above:"
+        )
+        for res, rule, rep in missing:
+            print(f"    {res} / {rule_name(rule)} rep{rep}")
+        print("  RE-RUN THIS READOUT once they land: the best set can change.")
+    elif _expected_cells():
+        print(f"  every one of the {len(done)} manifest cells has a member")
     if unparsed:
         # An arm whose name the parser does not recognise is NOT an arm that did not run.
         print(
