@@ -167,9 +167,13 @@ def main() -> None:
         m = ARM_RE.match(name)
         if not m:
             # Silently skipping an arm is indistinguishable from the arm not having run,
-            # so collect them and say so at the end.
-            if name.startswith("rx190_"):
-                unparsed.append(name)
+            # so collect them and say so at the end. EVERY unmatched member is collected,
+            # not only the ones already spelt `rx190_*`: the way an arm goes missing here is
+            # that its launcher line loses its `--tag`, and the trainer then falls back to
+            # `mc180_<cfg>_s<seed>`, which carries no prefix at all. Filtering on the prefix
+            # made exactly that case -- a real 3-hour run, under the right arm directory --
+            # the one case with no trace in the run-health block.
+            unparsed.append(name)
             continue
         res, rule, rep = m.group(1), m.group(2), int(m.group(3))
         ep, st = member_endpoints(meta)
@@ -248,9 +252,25 @@ def main() -> None:
     if excluded:
         print(f"\n  MCB excludes reservoir(s): {sorted(excluded)}")
     results = {}
+    imbalance: dict[tuple[str, str], dict] = {}
     for group in ("rule", "reservoir", "arm"):
         for e in endpoints:
-            scores: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+            # BLOCK ON EVERYTHING THAT IS NOT THE COMPARISON. Collapsing straight to the
+            # replicate index and averaging whatever happens to be there is how this read
+            # out as a result: with a half-finished grid, `epistemic` rep3 averaged
+            # {genomic, motif_shared_core, random, union6} while `random` rep3 averaged
+            # {genomic, random}, so the "paired" difference was partly a difference in
+            # RESERVOIR -- the lever this project has measured at about 4x the rule's. On
+            # the live tree it moved random_32k from gap +0.0094, best set [epistemic], to
+            # +0.0046, best set [epistemic, random]: the verdict, not just the number.
+            # Blocking on (the other factors, rep) gives each strategy one value per block
+            # and lets mcb's own intersection drop the blocks that are not complete.
+            block_of = {
+                "rule": lambda res, rule, rep: (res, rep),
+                "reservoir": lambda res, rule, rep: (rule_name(rule), rep),
+                "arm": lambda res, rule, rep: (rep,),
+            }[group]
+            scores: dict[str, dict[tuple, list[float]]] = defaultdict(lambda: defaultdict(list))
             for (res, rule), byrep in arm.items():
                 if res == "base" or res in excluded:
                     continue
@@ -261,12 +281,18 @@ def main() -> None:
                 }[group]
                 for rep, d in byrep.items():
                     if e in d:
-                        scores[key][rep].append(d[e])
+                        scores[key][block_of(res, rule, rep)].append(d[e])
             flat = {k: {r: float(np.mean(v)) for r, v in d.items()} for k, d in scores.items()}
             flat = {k: v for k, v in flat.items() if len(v) >= 2}
             shared = set.intersection(*[set(v) for v in flat.values()]) if flat else set()
             if len(flat) < 2 or len(shared) < 2:
                 continue
+            offered = {b for v in flat.values() for b in v}
+            if offered - shared:
+                imbalance[(group, e)] = {
+                    "used": sorted(str(b) for b in shared),
+                    "dropped": sorted(str(b) for b in offered - shared),
+                }
             try:
                 results[(group, e)] = mcb(flat, a.alpha)
             except SystemExit:
@@ -276,16 +302,31 @@ def main() -> None:
         hits = [(g, e) for (g, e) in results if g == group]
         if not hits:
             continue
+        blocked_on = {
+            "rule": "(reservoir, replicate)",
+            "reservoir": "(rule, replicate)",
+            "arm": "(replicate,)",
+        }[group]
         print(
-            f"\n{'=' * 104}\nHsu's MCB over {group.upper()}S, paired on replicate draw, one-sided Dunnett at alpha {a.alpha}"
+            f"\n{'=' * 104}\nHsu's MCB over {group.upper()}S, blocked on {blocked_on}, "
+            f"one-sided Dunnett at alpha {a.alpha}"
         )
         print("=" * 104)
         for _, e in sorted(hits, key=lambda x: PANEL.index(x[1]) if x[1] in PANEL else 99):
             r = results[(group, e)]
             print(
-                f"\n  {PRETTY.get(e, e)}  | replicates {r['replicates']} | df {r['df']} | "
+                f"\n  {PRETTY.get(e, e)}  | {len(r['replicates'])} complete blocks | df {r['df']} | "
                 f"paired se {r['se_diff']:.4f} | Dunnett {r['dunnett']:.3f}"
             )
+            # An incomplete block is a cell one strategy ran and another did not. It is
+            # dropped rather than averaged over, and said so here, because a silently
+            # unbalanced average is a comparison of the missing factor.
+            imb = imbalance.get((group, e))
+            if imb:
+                print(
+                    f"    {len(imb['dropped'])} incomplete block(s) DROPPED (not every "
+                    f"{group} ran there): {', '.join(imb['dropped'])}"
+                )
             for s in sorted(r["strategies"], key=lambda x: -r["intervals"][x]["mean"]):
                 it = r["intervals"][s]
                 tag = "in the best set" if it["can_be_best"] else "NOT the best"
@@ -366,9 +407,17 @@ def main() -> None:
     print(f"  members found: {len(statuses)}   usable: {len(statuses) - len(dropped)}")
     if unparsed:
         # An arm whose name the parser does not recognise is NOT an arm that did not run.
-        print(f"  {len(unparsed)} rx190 member(s) whose arm name could not be parsed:")
+        print(
+            f"  {len(unparsed)} member(s) under --root whose arm name could not be parsed "
+            f"and whose numbers are in NO row above:"
+        )
         for n in sorted(set(unparsed)):
-            print(f"    {n}  (rule not in run_al.METHODS?)")
+            why = (
+                "rule not in run_al.METHODS?"
+                if n.startswith("rx190_")
+                else "no rx190_ prefix -- was --tag passed to the trainer?"
+            )
+            print(f"    {n}  ({why})")
     if dropped:
         print("  TRUNCATED, excluded from every number above:")
         for s in dropped:

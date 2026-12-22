@@ -165,15 +165,20 @@ def main() -> None:
                 continue
             ceil, nc = _ceiling(truth[mm], se[mm])
             r = _r(truth[mm], oof[cell][mm])
+            # ref_dropped is the rows the lfcSE filter removed, so its measured variance is
+            # mostly replicate noise and the ceiling collapses to 0. That is the finding, not
+            # an error: report the correlation and leave the ratio undefined.
+            frac = r / ceil if ceil > 0 else None
             rep["oof_vs_real"][cell][name] = {
                 "n": int(mm.sum()),
                 "oof_r": r,
                 "ceiling_r": ceil,
-                "fraction_of_ceiling": r / ceil if ceil > 0 else None,
+                "fraction_of_ceiling": frac,
             }
             print(
                 f"[oof r] {cell:<6} {name:<13} n={int(mm.sum()):>7,}  r={r:.4f}  "
-                f"ceiling={ceil:.4f}  ({r / ceil:.3f} of ceiling)",
+                f"ceiling={ceil:.4f}  "
+                + (f"({frac:.3f} of ceiling)" if frac is not None else "(ceiling <= 0)"),
                 flush=True,
             )
 

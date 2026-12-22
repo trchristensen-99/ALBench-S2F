@@ -445,9 +445,23 @@ def _as_1d(x: np.ndarray, which: str) -> np.ndarray:
 
 
 def pearson(a: np.ndarray, b: np.ndarray) -> float:
+    """Pearson r over the pairs where both arrays are finite.
+
+    The non-finite mask is not a nicety. Without it a single NaN anywhere in either array
+    makes both centred sums NaN, ``d`` NaN and ``d > 0`` False, so the function returned
+    **0.0 for a perfect prediction** -- the same silent ~0 the shape guard above was added
+    to kill, surviving in the other half of the expression. 0.0 reads as "this member
+    learnt nothing" and nothing downstream says a label was missing. Every other r in this
+    repo masks; this one now does too. A genuinely constant array still gives 0.0, which is
+    the defined answer for no variance, not a failure.
+    """
     a, b = _as_1d(a, "prediction"), _as_1d(b, "label")
     if a.shape != b.shape:
         raise ValueError(f"pearson() got {a.shape} predictions and {b.shape} labels")
+    k = np.isfinite(a) & np.isfinite(b)
+    if k.sum() < 3:
+        return float("nan")
+    a, b = a[k], b[k]
     a = a - np.mean(a)
     b = b - np.mean(b)
     d = float(np.sqrt((a * a).sum() * (b * b).sum()))
