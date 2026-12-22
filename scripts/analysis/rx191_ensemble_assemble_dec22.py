@@ -91,6 +91,9 @@ def main() -> None:
             {
                 "name": os.path.basename(meta).replace("_meta.json", ""),
                 "arch": j.get("arch") or j.get("arm") or "unknown",
+                "train_min": round((j.get("train_time_sec") or 0) / 60, 1),
+                "n_params": j.get("n_params"),
+                "n_train": j.get("n_train"),
                 "val": np.asarray(d["val_pred"], np.float64),
                 "test": np.asarray(d["test_pred"], np.float64),
                 "npz": npz,
@@ -167,12 +170,56 @@ def main() -> None:
         info[c] = nfo
         enets[c] = enet
 
+    # Pairwise residual correlation across EVERY candidate, not just the chosen ones. Two
+    # members that err in the same places cannot be blended into an improvement however good
+    # each looks alone, and this matrix is the direct test of whether the distilled CAMEO
+    # students are near-duplicates of one another.
+    names = [m["name"] for m in members]
+    R = np.ones((len(members), len(members)))
+    for i, mi in enumerate(members):
+        for jx in range(i + 1, len(members)):
+            v = float(
+                np.mean(
+                    [
+                        pear((va_y - mi["val"])[:, c], (va_y - members[jx]["val"])[:, c])
+                        for c in range(3)
+                    ]
+                )
+            )
+            R[i, jx] = R[jx, i] = v
+    print("\npairwise residual correlation on validation (mean over the 3 cells)")
+    short = [n.replace("rx191_base_", "")[:13] for n in names]
+    print(f"{'':<16}" + "".join(f"{x[:7]:>8}" for x in short))
+    for i, x in enumerate(short):
+        print(f"{x:<16}" + "".join(f"{R[i, jx]:>8.3f}" for jx in range(len(names))))
+    print(
+        "\ncost per run (this corpus): "
+        + ", ".join(
+            f"{s_[0]} {s_[1]:.0f} min" for s_ in [(m["arch"], m["train_min"]) for m in members]
+        )
+    )
+
     report = {
         "dir": a.dir,
         "n_candidates": len(members),
+        "candidates": [
+            {
+                "name": m["name"],
+                "arch": m["arch"],
+                "solo_val_r": m["solo"],
+                "train_min": m["train_min"],
+                "n_params": m["n_params"],
+            }
+            for m in members
+        ],
+        "pairwise_residual_r": {"names": names, "matrix": R.tolist()},
         "n_chosen": len(chosen),
         "chosen": [m["name"] for m in chosen],
         "archs": [m["arch"] for m in chosen],
+        # If the ensemble that wins cannot be afforded on every later arm, that is a finding
+        # about the study design and not a logistics note, so the cost travels with the set.
+        "chosen_train_min": {m["arch"]: m["train_min"] for m in chosen},
+        "chosen_total_gpu_hours_per_arm": round(sum(m["train_min"] for m in chosen) / 60, 2),
         "greedy_path": path,
         "refused_for_residual_correlation": refused,
         "max_resid_r": a.max_resid_r,
