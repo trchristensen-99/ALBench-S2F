@@ -287,7 +287,9 @@ def main() -> None:
     print(
         f"\n{'=' * 104}\nAcquisition cost per 100,000 selected (one 300,000-candidate pool)\n{'=' * 104}"
     )
-    print(f"{'rule':<28}{'runs':>6}{'median s':>12}{'min':>10}{'max':>10}{'per 1M cand, h':>17}")
+    print(
+        f"{'rule':<28}{'dev':>6}{'runs':>6}{'median s':>12}{'min':>10}{'max':>10}{'per 1M cand, h':>17}"
+    )
     by_rule: dict[str, list[tuple[float, int]]] = defaultdict(list)
     for mf in sorted(glob.glob(f"{a.sel}/*_meta.json")):
         j = json.load(open(mf))
@@ -298,9 +300,17 @@ def main() -> None:
         # kmeans++ is O(k*n), so seconds scale linearly in the candidate count; this is the
         # number the 100M+ reservoir has to be planned against.
         per_1m = np.median([v[0] / v[1] * 1e6 for v in vals]) / 3600
+        dev = "CPU" if rule.startswith("badge") else "H100"
         print(
-            f"{rule:<28}{len(s):>6}{np.median(s):>12.1f}{min(s):>10.1f}{max(s):>10.1f}{per_1m:>17.2f}"
+            f"{rule:<28}{dev:>6}{len(s):>6}{np.median(s):>12.1f}{min(s):>10.1f}"
+            f"{max(s):>10.1f}{per_1m:>17.2f}"
         )
+    print(
+        "\n  The badge rows ran on the CPU queue and the rest on an H100, so the seconds are not\n"
+        "  comparable across that line. badge_epistemic_only is the control that shows it: it is\n"
+        "  the same computation as `epistemic`, so their ratio is the DEVICE. BADGE measured\n"
+        "  against its own two controls, which share its hardware, is the method cost."
+    )
 
     # ---- what did not run, and what was cut short ----
     print(f"\n{'=' * 104}\nRun health\n{'=' * 104}")
