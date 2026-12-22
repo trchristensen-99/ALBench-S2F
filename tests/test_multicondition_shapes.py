@@ -55,7 +55,7 @@ def test_pear_refuses_to_score_two_columns_against_one():
     assert pear(p[:, 0], y) > 0.9
 
 
-def test_label_columns_stacks_oracle_labels_first():
+def test_label_columns_stacks_the_k562_column_first():
     n = 32
     z = _Z(
         sequences=np.arange(n),
@@ -66,6 +66,25 @@ def test_label_columns_stacks_oracle_labels_first():
     assert cols == ["oracle_labels", "hepg2_label"]
     assert labels.shape == (n, 2)
     assert labels[:, 0].max() == 0.0 and labels[:, 1].min() == 1.0
+
+
+def test_both_conditions_come_from_the_same_labelling_pass(capsys):
+    """oracle_labels on chr19/21/X is the in-sample ensemble; hepg2_label beside it is
+    out-of-fold. Mixing routings is invisible per column and lands in their difference."""
+    rng = np.random.default_rng(3)
+    n = 400
+    oof = rng.normal(size=n).astype(np.float32)
+    z = _Z(
+        sequences=np.arange(n),
+        oracle_labels=(oof + 0.2 * rng.normal(size=n)).astype(np.float32),  # legacy, ensemble
+        k562_label=oof,  # same pass as hepg2 below
+        hepg2_label=(oof - 0.5).astype(np.float32),
+    )
+    labels, cols = label_columns(z, "chr_val.multicell.npz")
+    assert cols == ["k562_label", "hepg2_label"]
+    assert np.array_equal(labels[:, 0], oof)
+    # and the swap is announced, with the agreement measured rather than assumed
+    assert "using k562_label" in capsys.readouterr().out
 
 
 def test_label_columns_single_condition_stays_1d():

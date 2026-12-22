@@ -171,9 +171,31 @@ def label_columns(z, fname: str, want: list[str] | None = None):
         return np.stack([np.asarray(z[c], np.float32) for c in cols], 1), cols
     extra = [c for c in _EXTRA_COLS if c in z.files]
     if "oracle_labels" in z.files and not extra:
+        # Single condition: unchanged, and deliberately so. Every run ever made validated
+        # against this column, and switching it would make no new number comparable with
+        # any old one.
         return np.asarray(z["oracle_labels"], np.float32), ["oracle_labels"]
-    if "oracle_labels" in z.files:
-        cols = ["oracle_labels"] + extra
+    if extra:
+        # Multi-condition. Prefer k562_label over the legacy oracle_labels when the file
+        # carries both, because k562_label was produced in the SAME labelling pass as the
+        # other conditions, under the same fold routing. oracle_labels was carried over from
+        # whenever the file was first labelled: on chr19/21/X it is the plain ensemble mean,
+        # in-sample for 8 of the oracle's 10 folds, while hepg2_label beside it is
+        # out-of-fold. Mixing the two is invisible in either column on its own (they
+        # correlate at 0.98) but lands as a systematic offset in their DIFFERENCE, which is
+        # the quantity a cell-type-specificity run exists to measure and the one the
+        # proposer is told it is scored on.
+        k0 = "k562_label" if "k562_label" in z.files else "oracle_labels"
+        cols = [k0] + extra
+        if k0 == "k562_label" and "oracle_labels" in z.files:
+            a, b = np.asarray(z[k0], np.float32), np.asarray(z["oracle_labels"], np.float32)
+            fin = np.isfinite(a) & np.isfinite(b)
+            r = float(np.corrcoef(a[fin], b[fin])[0, 1]) if fin.sum() > 2 else float("nan")
+            print(
+                f"  {fname}: using k562_label (same pass as {extra}) rather than the legacy "
+                f"oracle_labels; the two agree at r={r:.4f}, mean |diff|="
+                f"{np.abs(a[fin] - b[fin]).mean():.4f}"
+            )
         return np.stack([np.asarray(z[c], np.float32) for c in cols], 1), cols
     cells = [c for c in _CELL_COLS if c in z.files]
     if not cells:
