@@ -115,6 +115,56 @@ def _acq_params_used(method: str, seed: int, oversample: float, overrides: dict)
     return {"canonical_name": spec.name, "seed": int(seed), **used}
 
 
+def _or_none(v) -> float | None:
+    """A non-finite summary is absent, not zero; bare NaN is not valid JSON."""
+    return round(float(v), 4) if np.isfinite(v) else None
+
+
+def _separation(score: np.ndarray, selected: np.ndarray) -> dict:
+    """How far the selected rows sit from the rest, on a scale a random rule cannot fake.
+
+    ``auc`` is the probability that a selected candidate outranks an unselected one. A
+    top-k rule gives exactly 1.0, a rule that has collapsed to random gives 0.5, and
+    there is no value in between that a full, plausible batch can hide behind.
+    """
+    s, m = np.asarray(score, float), np.asarray(selected, bool)
+    if not m.any() or m.all() or not np.isfinite(s).any():
+        return {"auc": None}
+    r = np.argsort(np.argsort(s)) + 1.0  # ranks, ties broken arbitrarily but consistently
+    n1, n0 = int(m.sum()), int((~m).sum())
+    auc = (r[m].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
+    return {
+        "auc": round(float(auc), 6),
+        "mean_selected": round(float(np.nanmean(s[m])), 6),
+        "mean_unselected": round(float(np.nanmean(s[~m])), 6),
+        "sd_all": round(float(np.nanstd(s)), 6),
+    }
+
+
+def _composition(src: np.ndarray, selected: np.ndarray) -> dict:
+    """Realised share of each reservoir among the selected rows, next to the pool's own.
+
+    A mixed pool exists so a rule can change the mixture; without this the change is only
+    recoverable by matching sequences back to a pool that may not outlive the selection.
+    """
+    s, m = np.asarray(src), np.asarray(selected, bool)
+    names = sorted({str(x) for x in s})
+    return {
+        n: {
+            "selected": int((s[m] == n).sum()),
+            "share": round(float((s[m] == n).mean()), 6),
+            "pool_share": round(float((s == n).mean()), 6),
+        }
+        for n in names
+    }
+
+
+def _gc(seqs) -> dict:
+    """GC content, which needs no model and no labels, so it is always available."""
+    g = np.array([(x.count("G") + x.count("C")) / max(len(x), 1) for x in seqs], float)
+    return {"mean": round(float(g.mean()), 6), "sd": round(float(g.std()), 6)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pool", required=True, help="the large candidate pool (nested, labelled)")
@@ -123,7 +173,16 @@ def main() -> None:
     ap.add_argument("--bank", required=True, help="directory of .pt checkpoints to score with")
     ap.add_argument("--method", required=True, choices=METHODS)
     ap.add_argument("--select", type=int, required=True)
-    ap.add_argument("--cap", type=int, default=200_000, help="candidates scored per round")
+    ap.add_argument(
+        "--cap",
+        type=int,
+        default=0,
+        help="candidates scored per round; 0 (the default) scores the WHOLE pool. This "
+        "used to default to 200,000, which silently threw away every candidate beyond the "
+        "first fifth of a 1M pool and made a published arm family a 200k experiment "
+        "wearing a 1M pool's name. At 100M it would discard 99.8%% of the pool, so the "
+        "default is now no cap and a cap has to be asked for.",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument(
         "--bank-head",
@@ -200,13 +259,21 @@ def main() -> None:
     if len(cand_idx) < a.select:
         raise SystemExit(f"only {len(cand_idx):,} candidates left, need {a.select:,}")
 
-    # Scoring every candidate of a 1M pool with a 3-member ensemble is the slow step and
-    # buys little: a uniform subsample of the candidates is itself a valid candidate set,
-    # and keeping it fixed per round keeps the arms comparable.
+    # A cap is a uniform subsample of the candidates, which is itself a valid candidate set
+    # and keeps arms comparable -- but only when it is asked for. Unasked, it is a quiet
+    # truncation that no artefact distinguishes from a small pool, so it is opt-in and the
+    # realised count is printed and stamped either way.
     rng = np.random.default_rng(a.seed)
-    if len(cand_idx) > a.cap:
+    n_offered = int(len(cand_idx))
+    if a.cap and len(cand_idx) > a.cap:
         cand_idx = np.sort(rng.choice(cand_idx, a.cap, replace=False))
-        print(f"scoring a {a.cap:,} subsample of the candidates", flush=True)
+        print(
+            f"CAPPED: scoring a {a.cap:,} subsample of {n_offered:,} candidates "
+            f"({a.cap / n_offered:.2%})",
+            flush=True,
+        )
+    else:
+        print(f"scoring all {len(cand_idx):,} candidates (no cap)", flush=True)
 
     t0 = time.time()
     if a.method == "random":
@@ -234,6 +301,18 @@ def main() -> None:
         cands = [str(s) for s in seqs[cand_idx]]
         pick_local = np.asarray(acq.select(bank, cands, a.select))
         extra = {"n_informative_": getattr(acq, "n_informative_", None)}
+        # The rule's OWN score for the rows it kept against the rows it passed over. This
+        # is the statistic that would have caught BatchBALD selecting at random: a working
+        # rule separates the two populations, a degenerate one does not, and until now the
+        # only evidence either way was `label_mean_selected`, which is NaN whenever the
+        # candidate pool is unlabelled -- i.e. in every mixture-pool arm this study runs.
+        sc = getattr(acq, "scores_", None)
+        if sc is not None:
+            sc = np.asarray(sc, dtype=float).ravel()
+            if len(sc) == len(cands):
+                keep_m = np.zeros(len(cands), bool)
+                keep_m[pick_local] = True
+                extra["rule_score"] = _separation(sc, keep_m)
         # Coverage rules record what they actually achieved per stratum. Without it the
         # claim "this corpus covers the activity range" rests on the rule's intent rather
         # than on what the candidate pool allowed it to do.
@@ -274,12 +353,22 @@ def main() -> None:
         "method": a.method,
         "selected": int(len(pick)),
         "total": int(len(out_seqs)),
+        "candidates_offered": n_offered,
         "candidates_scored": int(len(cand_idx)),
+        "capped": bool(a.cap and n_offered > a.cap),
         "bank": a.bank,
         "bank_members": None if a.method == "random" else len(bank),
         "seconds": round(time.time() - t0, 1),
-        "label_mean_selected": round(float(np.mean(y[pick])), 4),
-        "label_mean_pool": round(float(np.mean(y)), 4),
+        # json.dump writes a bare NaN, which Python reads back but a strict JSON parser
+        # refuses. An unlabelled candidate pool has no label mean; say null, and let the
+        # label-free statistics below carry the comparison instead.
+        "label_mean_selected": _or_none(np.mean(y[pick])),
+        "label_mean_pool": _or_none(np.mean(y)),
+        # Label-free evidence that the rule did something. These are computed for EVERY
+        # rule including random (whose values are the ones the others are read against),
+        # and they do not need the candidate pool to have been through the oracle.
+        "gc_selected": _gc(seqs[pick]),
+        "gc_candidates": _gc(seqs[cand_idx]),
         "embed_layer": a.embed_layer or "penultimate",
         # A hybrid quoted without its oversample is not a reproducible rule: at 1 it
         # is plain uncertainty, at the pool ratio it is plain farthest-point.
@@ -292,6 +381,12 @@ def main() -> None:
         "bank_head": a.bank_head or "scalar",
         **extra,
     }
+    if "source" in z.files:
+        # Against the CANDIDATES, not the whole pool: the seed prefix was never on offer,
+        # so including it would make every rule look like it had shifted the mixture.
+        sel_mask = np.zeros(len(cand_idx), bool)
+        sel_mask[pick_local] = True
+        meta["realised_composition"] = _composition(np.asarray(z["source"])[cand_idx], sel_mask)
     with open(a.out.replace(".npz", "_meta.json"), "w") as fh:
         json.dump(meta, fh, indent=1)
     print(json.dumps(meta, indent=1))
