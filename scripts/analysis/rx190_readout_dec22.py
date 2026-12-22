@@ -55,6 +55,25 @@ SEL_RE = _arm_re(r"sel_rx190_", r"_rep(\d+)_n")
 PANEL = ["random_32k", "genomic", "ins_low", "ood", "D:inversion"]
 MEASURED = ["test_r_K562", "test_r_HepG2", "test_r_SKNSH", "test_r_mean"]
 PRETTY = {"ood": "ood (cell-type-specific designs)"}
+# True names, used everywhere a rule is printed. The on-disk tags keep the registry name so
+# provenance still resolves, but a table must not call the rule "epistemic": what it ranks by
+# is ensemble disagreement, i.e. uncertainty. The other two are renamed for the same reason --
+# BADGE's epistemic/aleatoric fusion divides by a constant on this bank, so it IS epistemic
+# weighting, and the rule registered as diversity_kmeans is greedy farthest-point (LCMD),
+# which is not k-means.
+RULE_DISPLAY = {
+    "epistemic": "uncertainty",
+    "badge": "badge (epistemic weighting)",
+    "badge_epistemic_only": "uncertainty (badge control)",
+    "badge_kmeanspp_only": "k-means++ only (badge control)",
+    "diversity_kmeans": "diversity (farthest-point/LCMD)",
+    "expected_activity": "expected activity",
+    "none": "none (base)",
+}
+
+
+def rule_name(r: str) -> str:
+    return RULE_DISPLAY.get(r, r)
 
 
 def load_mcb():
@@ -204,7 +223,8 @@ def main() -> None:
         d = dup.get(key)
         dtxt = f"{np.mean(d):.0%}" if d else ("-" if res == "base" else "?")
         print(
-            f"{res + ' / ' + rule:<34}{len(reps):>5}{sum(n_members[key].values()):>5}{dtxt:>7}",
+            f"{res + ' / ' + rule_name(rule):<34}{len(reps):>5}"
+            f"{sum(n_members[key].values()):>5}{dtxt:>7}",
             end="",
         )
         for e in endpoints:
@@ -217,7 +237,7 @@ def main() -> None:
         print(f"{e[:11]:>13}", end="")
     print("     (variance explained, r^2)")
     for key in sorted(arm, key=lambda k: (k[0] != "base", k[0], k[1])):
-        print(f"{key[0] + ' / ' + key[1]:<34}{'':>10}", end="")
+        print(f"{key[0] + ' / ' + rule_name(key[1]):<34}{'':>10}", end="")
         for e in endpoints:
             vals = [arm[key][r][e] for r in sorted(arm[key]) if e in arm[key][r]]
             print(f"{np.mean(vals) ** 2:>13.4f}" if vals else f"{'-':>13}", end="")
@@ -234,7 +254,11 @@ def main() -> None:
             for (res, rule), byrep in arm.items():
                 if res == "base" or res in excluded:
                     continue
-                key = {"rule": rule, "reservoir": res, "arm": f"{res}/{rule}"}[group]
+                key = {
+                    "rule": rule_name(rule),
+                    "reservoir": res,
+                    "arm": f"{res}/{rule_name(rule)}",
+                }[group]
                 for rep, d in byrep.items():
                     if e in d:
                         scores[key][rep].append(d[e])
@@ -302,7 +326,7 @@ def main() -> None:
             res, rule, _ = k.split("/")
             agg[(res, rule)].append(v)
         for (res, rule), vs in sorted(agg.items()):
-            print(f"{res + ' / ' + rule:<34}", end="")
+            print(f"{res + ' / ' + rule_name(rule):<34}", end="")
             for n in names:
                 print(f"{np.mean([v.get(n, 0.0) for v in vs]):>15.3f}", end="")
             print()
@@ -326,7 +350,7 @@ def main() -> None:
         per_1m = np.median([v[0] / v[1] * 1e6 for v in vals]) / 3600
         dev = "CPU" if rule.startswith("badge") else "H100"
         print(
-            f"{rule:<28}{dev:>6}{len(s):>6}{np.median(s):>12.1f}{min(s):>10.1f}"
+            f"{rule_name(rule):<28}{dev:>6}{len(s):>6}{np.median(s):>12.1f}{min(s):>10.1f}"
             f"{max(s):>10.1f}{per_1m:>17.2f}"
         )
     print(
