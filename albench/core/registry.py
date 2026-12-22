@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import inspect
 import itertools
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 import numpy as np
@@ -106,6 +106,31 @@ class Spec:
 
 
 REGISTRY: dict[str, Spec] = {}
+
+
+def _pin(params: dict[str, Param], fixed: dict[str, Any]) -> dict[str, Param]:
+    """Make a variant's FIXED settings the defaults of the parameters that declare them.
+
+    A variant family registers one shared ``params`` dict plus a per-variant ``fixed``
+    dict, and the factory merges them as ``{**fixed, **kwargs}``. But
+    :meth:`Spec.build` passes EVERY declared parameter, default or not, so ``kwargs``
+    always carries the shared default and it always won: a fixed value survived only
+    while no parameter happened to declare the same key. That silently erased the two
+    variants whose identity IS a declared key -- ``ise_explore`` (fixed temperature 4.0,
+    shared default 1.0) became a byte-identical copy of ``ise_maximize``, and
+    ``fastseqprop_random_init`` (fixed ``init='random'``) started from a real CRE like
+    ``fastseqprop``. Both ran, both produced a full plausible pool, and both were the
+    control arm for the very thing they had stopped varying.
+
+    Pinning the default here instead of reordering the merge keeps ``--set`` working:
+    an explicit override still beats the variant's value, a shared default no longer
+    does. Keys the variant fixes that nothing declares still go through ``fixed``.
+    """
+    out = dict(params)
+    for k, v in fixed.items():
+        if k in out:
+            out[k] = replace(out[k], default=v)
+    return out
 
 
 def register(spec: Spec) -> Spec:
@@ -531,6 +556,11 @@ def _reg_baselines() -> None:
     )
 
 
+# chr7/chr13 are the test holdout, chr19/21/X the validation holdout. Named once here
+# so a derived strategy cannot enforce a different set from the sampler it derives from.
+_HOLDOUT_CHROMS = ("chr7", "chr13", "chr19", "chr21", "chrX")
+
+
 def _resolve_base_sequences(base: str, ctx: "Context", who: str) -> list[str]:
     """Starting sequences a derived strategy perturbs.
 
@@ -544,7 +574,36 @@ def _resolve_base_sequences(base: str, ctx: "Context", who: str) -> list[str]:
         from albench.paths import resolve
 
         z = np.load(resolve("zoonomia_rates"), allow_pickle=True)
-        return [str(x) for x in z["sequences"]]
+        seqs = np.array([str(x) for x in z["sequences"]])
+        # The holdout filter, which used to live only in the sampler that owns this
+        # asset. PhylogeneticZoonomiaSampler._load_rates() drops chr19/21/X from the
+        # SAME npz; this resolver read the raw `sequences` column, so `mutagenesis
+        # base=zoonomia` and `evoaug base=zoonomia` perturbed validation-chromosome
+        # CREs and produced a perfectly ordinary-looking pool. Same shape as the
+        # zoonomia / zoonomia_orthologs split: the fix reached one reader of the file.
+        # Test chroms are meant to be excluded when the file is built, so dropping
+        # them here is normally a no-op -- and is the point if it ever is not.
+        if "chrom" not in z.files:
+            raise RuntimeError(
+                f"{who}: {resolve('zoonomia_rates')} has no `chrom` column, so the "
+                "chr7/13/19/21/X holdout cannot be enforced on its sequences. Rebuild "
+                "the asset with the column rather than training on an unfiltered base."
+            )
+        chrom = np.asarray(z["chrom"]).astype(str)
+        keep = ~np.isin(chrom, np.array(_HOLDOUT_CHROMS))
+        if not keep.any():
+            raise ValueError(f"{who}: no Zoonomia regions survive the holdout filter")
+        if not keep.all():
+            import logging
+
+            logging.getLogger(__name__).info(
+                "%s: dropped %d of %d Zoonomia base regions on held-out chromosomes %s",
+                who,
+                int((~keep).sum()),
+                len(seqs),
+                list(_HOLDOUT_CHROMS),
+            )
+        return seqs[keep].tolist()
     if base != "pool":
         raise ValueError(f"{who}: unknown base {base!r}; expected 'pool' or 'zoonomia'")
     return ctx.require_pool(who)
@@ -824,13 +883,16 @@ def _reg_sheet_additions() -> None:
                 adapter=_ise_adapter_named(_name),
                 needs_pool=True,
                 assets=("oracle",),
-                params={
-                    "n_evolution_rounds": Param(5, "generations of mutate-score-select"),
-                    "mutation_rate": Param(0.05, "per-base rate within a generation"),
-                    "population_size": Param(100, "candidates per generation"),
-                    "elite_fraction": Param(0.2, "top fraction carried forward"),
-                    "temperature": Param(1.0, "softmax temperature on selection"),
-                },
+                params=_pin(
+                    {
+                        "n_evolution_rounds": Param(5, "generations of mutate-score-select"),
+                        "mutation_rate": Param(0.05, "per-base rate within a generation"),
+                        "population_size": Param(100, "candidates per generation"),
+                        "elite_fraction": Param(0.2, "top fraction carried forward"),
+                        "temperature": Param(1.0, "softmax temperature on selection"),
+                    },
+                    _fixed,
+                ),
             )
         )
 
@@ -874,19 +936,22 @@ def _reg_sheet_additions() -> None:
                 adapter=_ise_adapter_named(_name),
                 needs_pool=True,
                 assets=("oracle",),
-                params={
-                    "n_steps": Param(150, "Adam steps per batch; cost is linear in this"),
-                    "lr": Param(0.1, "Adam learning rate on the logits"),
-                    "batch_size": Param(512, "designs optimised simultaneously"),
-                    "guide_members": Param(2, "bank members to backprop through (None=all)"),
-                    "init": Param(
-                        "pool",
-                        "pool (start from a real CRE) | random (start from noise)",
-                        choices=("pool", "random"),
-                    ),
-                    "tau": Param(1.0, "softmax temperature"),
-                    "entropy_weight": Param(0.0, "penalty keeping the distribution open"),
-                },
+                params=_pin(
+                    {
+                        "n_steps": Param(150, "Adam steps per batch; cost is linear in this"),
+                        "lr": Param(0.1, "Adam learning rate on the logits"),
+                        "batch_size": Param(512, "designs optimised simultaneously"),
+                        "guide_members": Param(2, "bank members to backprop through (None=all)"),
+                        "init": Param(
+                            "pool",
+                            "pool (start from a real CRE) | random (start from noise)",
+                            choices=("pool", "random"),
+                        ),
+                        "tau": Param(1.0, "softmax temperature"),
+                        "entropy_weight": Param(0.0, "penalty keeping the distribution open"),
+                    },
+                    _fixed,
+                ),
             )
         )
 
