@@ -95,11 +95,25 @@ def main() -> None:
     ap.add_argument(
         "--no_panel", action="store_true", help="skip the 18-set oracle_v3 evaluation panel"
     )
+    ap.add_argument(
+        "--arch",
+        default="legnet",
+        help="legnet | cameo:<cameo_id, e.g. arch-C260> | loop:<name>, the member to train",
+    )
+    ap.add_argument(
+        "--cameo_pack", default="/grid/koo/home/christen/nov25_extra/bin/cameo_arch_pack.json"
+    )
+    ap.add_argument("--loop_meta", default="", help="meta json carrying a loop arch's `source`")
+    ap.add_argument(
+        "--save_weights",
+        action="store_true",
+        help="also write the selected state_dict; the diversity rule needs embeddings, and "
+        "this project has already lost a 3-output bank by saving predictions only",
+    )
     a = ap.parse_args()
     sys.path.insert(0, a.repo)
 
     import torch
-    import torch.nn as nn
 
     from albench.arch_search.flank_context import wide_onehot
     from albench.arch_search.harness_standard import FLANK_CTX, INPUT_LEN, SHIFT_MAX
@@ -176,29 +190,45 @@ def main() -> None:
     m_tr = torch.from_numpy(tr_m).to(dev)
     n_tr = len(tr_s)
 
-    sys.path.insert(0, str(Path(a.repo) / "external/human_legnet"))
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "human_legnet_model", str(Path(a.repo) / "external/human_legnet/model.py")
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
     torch.manual_seed(a.seed)
     np.random.seed(a.seed % (2**32))
     torch.cuda.manual_seed_all(a.seed)
-    model = mod.LegNet(**ARCH)
-    # One shared trunk, 3-wide output: only the final Linear changes. LegNet's trailing
-    # squeeze(-1) is a no-op on (B, 3), so the forward pass is otherwise untouched.
-    head_in = model.head[-1].in_features
-    model.head[-1] = nn.Linear(head_in, 3)
-    model.apply(mod.initialize_weights)
+    # The ensemble is heterogeneous, so the architecture is an argument rather than this
+    # file's name. All three kinds are built through the same validated helpers cx182 used,
+    # which is what makes a member here comparable with the cx182 numbers; `legnet` is the
+    # default and reproduces the single-architecture arms exactly.
+    sys.path.insert(0, str(Path(a.repo) / "scripts/analysis"))
+    from cx179_model_heads_dec21 import build_cameo, build_legnet, build_loop_arch
+
+    arch_info: dict = {"arch": a.arch}
+    if a.arch == "legnet":
+        model, binfo = build_legnet(a.repo, 3, ARCH)
+    elif a.arch.startswith("cameo:"):
+        pack = json.load(open(a.cameo_pack))
+        by_id = {m["cameo_id"]: m for m in pack["models"]}
+        entry = by_id.get(a.arch.split(":", 1)[1])
+        if entry is None:
+            raise SystemExit(f"{a.arch}: not in {a.cameo_pack}; have {sorted(by_id)}")
+        model, binfo = build_cameo(entry, 3, seq_len=W)
+        arch_info["cameo_name"] = entry.get("cameo_name")
+    elif a.arch.startswith("loop:"):
+        src = json.load(open(a.loop_meta))["source"]
+        model, binfo = build_loop_arch(src, 3, seq_len=W)
+        if model is None:
+            raise SystemExit(f"{a.arch}: {binfo.get('reason')}")
+        arch_info["loop_meta"] = a.loop_meta
+    else:
+        raise SystemExit(f"unknown --arch {a.arch!r}")
+    arch_info.update(binfo)
     model = model.to(dev)
+    model.eval()
     with torch.no_grad():
         shp = tuple(model(va_x[:4].float()).shape)
+    # Without this a silently un-widened model trains and scores as if the extra two cells
+    # were free, which is exactly how a 1-output model would look in a 3-cell table.
     if shp != (4, 3):
-        raise SystemExit(f"model output shape {shp}, expected (4, 3)")
+        raise SystemExit(f"{a.arch} output shape {shp}, expected (4, 3)")
+    print(f"  arch {a.arch}: {binfo.get('n_params'):,} parameters", flush=True)
     n_params = sum(p.numel() for p in model.parameters())
 
     bs, epochs = cfg["batch"], cfg["epochs"]
@@ -360,6 +390,8 @@ def main() -> None:
         # not, so both numbers are stamped and compared downstream rather than assumed equal.
         "epochs_requested": epochs,
         "epochs_reached": len(hist),
+        "arch": a.arch,
+        "arch_info": arch_info,
         "n_acquired_rows": int(tr_m[:, 1].size - tr_m[:, 1].sum()),
         "n_masked_label_cells": n_masked,
         "arm_provenance": json.loads(str(z["arm_provenance"]))
@@ -374,6 +406,8 @@ def main() -> None:
         "pearson_note": "val_pred / test_pred are reverse-complement averaged; fwd_* are forward only",
     }
     np.savez(out / f"{name}.npz", **preds)
+    if a.save_weights:
+        torch.save(best_state, out / f"{name}.pt")
     (out / f"{name}_meta.json").write_text(json.dumps(meta, indent=2, default=str))
     print(
         f"{name}: best ep {best_ep + 1} val mean r {report['val_r_mean']:.4f} | test "
