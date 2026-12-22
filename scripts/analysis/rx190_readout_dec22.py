@@ -113,9 +113,11 @@ def main() -> None:
     statuses, dropped = [], []
     for meta in sorted(glob.glob(f"{a.root}/**/*_meta.json", recursive=True)):
         name = os.path.basename(meta).replace("_meta.json", "")
-        m = re.match(r"rx190_(.+)_(random|epistemic|badge\w*|expected_activity)_rep(\d+)", name)
-        if not m:
-            m = re.match(r"(base)_(none)_rep(\d+)", name)
+        # The rule is one of a closed set, so anchoring on it lets the reservoir name keep
+        # its own underscores (motif_shared_core). The base arm's rule is `none`.
+        m = re.match(
+            r"rx190_(.+)_(none|random|epistemic|badge\w*|expected_activity)_rep(\d+)$", name
+        )
         if not m:
             continue
         res, rule, rep = m.group(1), m.group(2), int(m.group(3))
