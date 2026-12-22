@@ -199,6 +199,17 @@ def rc(x):  # (B,4,L) ACGT one-hot -> reverse complement
     return x.flip(-1)[:, [3, 2, 1, 0], :]
 
 
+def _as_target(t):
+    """Model output reshaped to match the target: drop ONLY a trailing singleton.
+
+    Bare ``.squeeze()`` drops every size-1 dimension, so it turns a (1, C) batch into (C,) --
+    a C-condition batch of one silently becomes one sample of C predictions, which then
+    broadcasts against the labels instead of failing. Doing it by hand at each call site is
+    how the single-output and multi-output paths drifted apart in the first place.
+    """
+    return t.squeeze(-1) if t.ndim == 2 and t.shape[-1] == 1 else t
+
+
 def shift(x, m):  # padded random shift along length
     if m <= 0:
         return x
@@ -511,12 +522,12 @@ def train_one(
                 if os.environ.get("AL_RC_MODE", "consistency") == "aug":
                     # oracle-style augmentation: flip half of the samples, one forward pass
                     _flip = torch.rand(xb.shape[0], device=xb.device) < 0.5
-                    out = model(torch.where(_flip[:, None, None], rc(xb), xb)).squeeze()
+                    out = _as_target(model(torch.where(_flip[:, None, None], rc(xb), xb)))
                     out_rc = out
                 else:
-                    out = model(xb).squeeze()
+                    out = _as_target(model(xb))
                     # RC consistency: average fwd + reverse-complement prediction in the loss
-                    out_rc = model(rc(xb)).squeeze()
+                    out_rc = _as_target(model(rc(xb)))
             loss = 0.5 * (lossf(out.float(), yb) + lossf(out_rc.float(), yb))
             if not torch.isfinite(loss):
                 if (
@@ -553,7 +564,7 @@ def train_one(
         with torch.no_grad(), torch.autocast("cuda", dtype=amp_dt, enabled=amp_on):
             vp = torch.cat(
                 [
-                    (evm(Xva_t[i : i + 512]).squeeze(-1) + evm(rc(Xva_t[i : i + 512])).squeeze(-1))
+                    (_as_target(evm(Xva_t[i : i + 512])) + _as_target(evm(rc(Xva_t[i : i + 512]))))
                     / 2
                     for i in range(0, len(Xva_t), 512)
                 ]
@@ -625,7 +636,10 @@ def train_one(
         with torch.no_grad(), torch.autocast("cuda", dtype=amp_dt, enabled=amp_on):
             vp = torch.cat(
                 [
-                    (model(Xva_t[i : i + 512]).squeeze() + model(rc(Xva_t[i : i + 512])).squeeze())
+                    (
+                        _as_target(model(Xva_t[i : i + 512]))
+                        + _as_target(model(rc(Xva_t[i : i + 512])))
+                    )
                     / 2
                     for i in range(0, len(Xva_t), 512)
                 ]
@@ -666,10 +680,7 @@ def predict_rc(model, X):  # RC-averaged prediction
             # squeeze() with no argument also collapses a (1,C) final batch into (C,),
             # which then fails to concatenate with the (512,C) blocks before it. Dropping
             # only a trailing singleton is correct for one output and for several.
-            _a, _b = model(xb), model(rc(xb))
-            if _a.ndim == 2 and _a.shape[-1] == 1:
-                _a, _b = _a.squeeze(-1), _b.squeeze(-1)
-            p = (_a + _b) / 2
+            p = (_as_target(model(xb)) + _as_target(model(rc(xb)))) / 2
             out.append(p.cpu().numpy())
     return np.concatenate(out)
 
