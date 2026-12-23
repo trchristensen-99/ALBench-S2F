@@ -158,9 +158,48 @@ def main() -> None:
         cand = [(nm, sh) for nm, sh in acts.items() if len(sh) == 2 and 16 <= sh[1] <= 4096]
     if not cand:
         raise SystemExit(f"{arch}: found no usable embedding layer among {len(acts)} modules")
-    # Deepest qualifying module: late enough to be about sequence content, not raw one-hot.
-    layer = cand[int(len(cand) * 0.66)][0]
-    print(f"  embedding layer {layer} shape {acts[layer]}", flush=True)
+
+    # Choosing by DEPTH alone picks collapsed layers. Measured on this pool, taking the
+    # module two thirds of the way down gave 55.5 effective dimensions on one member and
+    # 2.8 on another -- and a 2.8-dimensional space is the degenerate case the whole
+    # exercise exists to avoid, because a distance rule computed there is a one-dimensional
+    # sampler wearing the name diversity. So the layer is chosen by MEASURING what the
+    # diversity rule actually needs: the participation ratio of the activation covariance,
+    # on a sample, over a spread of depths. The runners-up are recorded so the margin of
+    # the choice is visible rather than implied.
+    probe_rows = encode(codes[: min(4096, n)].astype(np.int64)).to(dev)
+    tried = []
+    span = sorted({int(len(cand) * f) for f in (0.3, 0.45, 0.6, 0.75, 0.9, 1.0)} - {len(cand)})
+    for i in span:
+        nm = cand[i][0]
+        grab: dict = {}
+        h = dict(model.named_modules())[nm].register_forward_hook(
+            lambda m, inp, o, g=grab: g.__setitem__("e", o.mean(-1) if o.dim() == 3 else o)
+        )
+        with torch.no_grad():
+            model(probe_rows)
+        h.remove()
+        E = grab["e"].float().cpu().numpy()
+        if E.ndim != 2 or E.shape[1] < 8:
+            continue
+        tried.append((effective_dims(E), nm, tuple(acts[nm])))
+    if not tried:
+        raise SystemExit(f"{arch}: no probed layer produced a usable 2-D activation")
+    tried.sort(reverse=True)
+    eff_probe, layer, _ = tried[0]
+    del probe_rows
+    print(
+        f"  embedding layer {layer} shape {acts[layer]} with {eff_probe:.1f} effective dims; "
+        + ", ".join(f"{nm}={d:.1f}" for d, nm, _ in tried[1:4]),
+        flush=True,
+    )
+    if eff_probe < 8:
+        print(
+            f"  WARNING {arch}: best layer still only {eff_probe:.1f} effective dims. A "
+            f"distance rule here is close to one-dimensional; treat this member's "
+            f"contribution to the diversity space as unreliable.",
+            flush=True,
+        )
 
     grabbed: dict = {}
     target = dict(model.named_modules())[layer]
@@ -248,6 +287,9 @@ def main() -> None:
         "embed_layer": layer,
         "embed_layer_shape": list(acts[layer]),
         "effective_dims_raw": eff,
+        "effective_dims_probe": eff_probe,
+        "probed_layers": [{"layer": nm, "effective_dims": d} for d, nm, _ in tried],
+        "embedding_usable": bool(eff_probe >= 8),
         "stored_dim": int(dim),
         "shard": a.shard,
         "n_shards": a.n_shards,
