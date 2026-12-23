@@ -182,6 +182,12 @@ def main() -> None:
 
     report = {
         "dir": a.dir,
+        # Declared, deliberately not acted on, and now SAID so in the artefact. A knob that
+        # is parsed and never appears anywhere is indistinguishable from one that was meant
+        # to work; this project has shipped three of those.
+        "max_members_requested": int(a.max_members) or None,
+        "max_members_enforced": False,
+        "cell_for_solo_ordering": a.cell,
         "n_candidates": len(members),
         "candidates": [
             {
@@ -221,13 +227,32 @@ def main() -> None:
     report["val_r_mean"] = float(np.mean(list(report["val_r"].values())))
 
     # The same blend, applied unchanged to every panel set the members carry.
+    #
+    # The matrix handed to enet.predict is over EVERY candidate, in the order the fit saw
+    # them -- not over `chosen`. The estimator was fitted on all `len(members)` columns, so a
+    # matrix of the kept ones is a different number of features and sklearn refuses it
+    # outright: `X has 4 features, but ElasticNetCV is expecting 6`. Since membership here IS
+    # a zero weight, the dropped columns contribute exactly nothing and keeping them is both
+    # correct and the only shape the fit accepts. (Stacking `chosen` raised on every run in
+    # which the fit dropped anything -- i.e. the normal case -- after the whole table had
+    # printed and before a single artefact was written.)
     panel = {}
-    common = set.intersection(*[set(m["extra"]) for m in chosen]) if chosen else set()
+    common = set.intersection(*[set(m["extra"]) for m in members]) if members else set()
     for key in sorted(common):
         sname = key[len("test_pred_") :]
-        X = np.stack([m["extra"][key] for m in chosen])
-        if X.shape[1:] != chosen[0]["extra"][key].shape:
+        shapes = {m["extra"][key].shape for m in members}
+        if len(shapes) != 1:
+            # Members that disagree on a panel set's row count cannot be blended on it. This
+            # is the guard that used to compare np.stack's own trailing shape to member 0's,
+            # which is equal by construction and could never fire.
+            print(f"  panel {sname}: members disagree on shape {shapes}; skipped", flush=True)
             continue
+        X = np.stack([m["extra"][key] for m in members])
+        if X.shape[0] != W.shape[1]:
+            raise SystemExit(
+                f"panel {sname}: {X.shape[0]} member columns against {W.shape[1]} fitted "
+                "weights; the blend would be applied to the wrong members"
+            )
         p = np.stack([enets[c].predict(X[:, :, j].T) for j, c in enumerate(CELLS)], 1)
         panel[key] = p.astype(np.float32)
         ok = chosen[0]["oracle"].get(f"oracle_{sname}")

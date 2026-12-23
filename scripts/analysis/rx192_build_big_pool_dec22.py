@@ -35,9 +35,24 @@ for _i, _c in enumerate("ACGT"):
 
 
 def pack(seqs, width: int = 200) -> np.ndarray:
-    """(N, width) uint8 of 0-3; anything not ACGT becomes 255 and is dropped by the caller."""
-    buf = "".join(str(s)[:width].ljust(width, "N") for s in seqs).encode("ascii")
-    return LUT[np.frombuffer(buf, np.uint8)].reshape(len(seqs), width)
+    """(N, width) uint8 of 0-3; anything not ACGT becomes 255 and is dropped by the caller.
+
+    A sequence of the WRONG LENGTH is refused rather than silently reshaped. ``[:width]``
+    truncated a longer insert and kept it -- 240 bp of plasmid-context sequence would have
+    entered the pool as its first 200 bases, scored normally and selected normally, with
+    nothing in the artefact saying the row was cut. A short one is padded to N and then
+    dropped by the caller's ACGT filter, which is a loud enough answer for that direction,
+    but silence in both directions is what this project keeps getting burnt by.
+    """
+    s = [str(x) for x in seqs]
+    bad = {len(x) for x in s} - {width}
+    if bad:
+        raise SystemExit(
+            f"pool rows are not {width} bp: found lengths {sorted(bad)}. Truncating them "
+            "here would put a cut sequence in the pool with no stamp saying so."
+        )
+    buf = "".join(s).encode("ascii")
+    return LUT[np.frombuffer(buf, np.uint8)].reshape(len(s), width)
 
 
 def hash_rows(X: np.ndarray) -> np.ndarray:

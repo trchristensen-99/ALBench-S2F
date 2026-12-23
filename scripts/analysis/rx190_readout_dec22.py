@@ -47,7 +47,10 @@ def _arm_re(prefix: str, suffix: str) -> re.Pattern:
 
 
 ARM_RE = _arm_re(r"rx190_", r"_rep(\d+)$")
-SEL_RE = _arm_re(r"sel_rx190_", r"_rep(\d+)_n")
+# The selected batch size is read off the file name, not assumed. The composition block used
+# a hard-coded 100,000 tail while the name carried the real count, so an arm selected at any
+# other size would have had seed-pool rows counted into its "realised composition".
+SEL_RE = _arm_re(r"sel_rx190_", r"_rep(\d+)_n(\d+)\.npz$")
 
 # The endpoints that discriminate, in the order they should be read. `ood` is 22,962
 # cell-type-specific DESIGNED sequences (r between K562 and HepG2 is 0.09 against 0.84 on
@@ -370,7 +373,8 @@ def main() -> None:
         z = np.load(sf, allow_pickle=True)
         if "source" not in z.files:
             continue
-        src = np.asarray(z["source"], dtype=object)[-100_000:]
+        n_sel = int(z["acq_selected"]) if "acq_selected" in z.files else int(m.group(4))
+        src = np.asarray(z["source"], dtype=object)[-n_sel:]
         u, c = np.unique(src.astype(str), return_counts=True)
         comp[f"{m.group(1)}/{m.group(2)}/rep{m.group(3)}"] = dict(zip(u, (c / c.sum()).round(4)))
     if comp:
@@ -431,17 +435,31 @@ def main() -> None:
     # ['uncertainty'] and ['random', 'uncertainty'] purely on how much of the grid had
     # landed. A count with no denominator cannot show that, so take the denominator from
     # the one table every stage derives its task list from.
-    missing = sorted(_expected_cells() - done)
+    # The denominator is the MANIFEST's size, not `len(done) + len(missing)`. `done` also
+    # holds cells the manifest does not list -- the three `base_none_rep*` arms are written
+    # into rx190_train.tsv but are not grid cells -- so the old form reported "0 of 33
+    # missing" for a 30-cell grid and would have been inflated further by any stray member
+    # under --root. A denominator that counts things outside the thing it denominates is
+    # how a short grid reads as a complete one.
+    expected = _expected_cells()
+    missing = sorted(expected - done)
     if missing:
         print(
-            f"  {len(missing)} of {len(done) + len(missing)} manifest cells have NO member "
+            f"  {len(missing)} of {len(expected)} manifest cells have NO member "
             f"yet; every block containing one is dropped from the MCB above:"
         )
         for res, rule, rep in missing:
             print(f"    {res} / {rule_name(rule)} rep{rep}")
         print("  RE-RUN THIS READOUT once they land: the best set can change.")
-    elif _expected_cells():
-        print(f"  every one of the {len(done)} manifest cells has a member")
+    elif expected:
+        print(f"  every one of the {len(expected)} manifest cells has a member")
+    extra_cells = sorted(done - expected) if expected else []
+    if extra_cells:
+        print(
+            f"  {len(extra_cells)} cell(s) with members that the manifest does not list "
+            f"(counted nowhere in the denominator above): "
+            + ", ".join(f"{r}/{rule_name(u)} rep{p}" for r, u, p in extra_cells)
+        )
     if unparsed:
         # An arm whose name the parser does not recognise is NOT an arm that did not run.
         print(

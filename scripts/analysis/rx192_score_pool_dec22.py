@@ -111,10 +111,29 @@ def main() -> None:
     z = np.load(a.pool, allow_pickle=True, mmap_mode="r")
     codes = z["seq_codes"]
     n_total = len(codes) if not a.limit else min(a.limit, len(codes))
+    # A shard index outside the grid addresses rows past the end of the pool, and `n` below
+    # is arithmetic, not len(codes), so the mismatch surfaces as a confusing shape error deep
+    # in the scoring loop rather than here. The launcher derives SH from SLURM_ARRAY_TASK_ID
+    # with no bound of its own, so an array sized to anything other than members x shards
+    # produces exactly this.
+    if not 0 <= a.shard < a.n_shards:
+        raise SystemExit(f"--shard {a.shard} is outside 0..{a.n_shards - 1}")
     lo = n_total * a.shard // a.n_shards
     hi = n_total * (a.shard + 1) // a.n_shards
     codes = codes[lo:hi]
     n = hi - lo
+    if len(codes) != n:
+        raise SystemExit(f"shard {a.shard} wanted rows [{lo:,}, {hi:,}) but got {len(codes):,}")
+    if a.fit_basis_only and n > 200_000:
+        # The basis has to describe the WHOLE pool, and run_pass reads a contiguous prefix.
+        # rx192_build_big_pool concatenates its inputs and never shuffles, so the first
+        # 200,000 rows are one reservoir's draw: a basis fitted there is a basis for that
+        # reservoir, applied to all six. Stride instead, which costs nothing and spans
+        # every source.
+        step = n // 200_000
+        codes = np.ascontiguousarray(codes[::step][:200_000])
+        n = len(codes)
+        print(f"basis sample: every {step}th row, {n:,} rows spanning the whole shard")
     print(
         f"{arch}: shard {a.shard + 1}/{a.n_shards} = rows [{lo:,}, {hi:,}) "
         f"of {n_total:,} in {Path(a.pool).name}",
@@ -134,6 +153,27 @@ def main() -> None:
         rows, cols = np.nonzero(full < 4)
         X[rows, full[rows, cols], cols] = 1.0
         return torch.from_numpy(X)
+
+    # ---- the shared basis, and the layer it was fitted on ----
+    # A basis that was ASKED FOR and is not there is a missing dependency, not a licence to
+    # fit a private one. Silently falling back meant every shard built its own PCA from its
+    # own rows, so a distance between two shards was a distance between two different
+    # coordinate systems -- the exact failure the --basis help says must not happen -- and
+    # the only trace was `passes_over_pool: 2` in a meta nobody reads.
+    basis = None
+    basis_layer = ""
+    if a.basis and not a.fit_basis_only:
+        if not Path(a.basis).exists():
+            raise SystemExit(
+                f"--basis {a.basis} does not exist. Run the --fit_basis_only pass for this "
+                "member first; shards MUST share one basis or their embeddings are in "
+                "different coordinate systems."
+            )
+        b = np.load(a.basis)
+        mu, sd, V, eff = b["mu"], b["sd"], b["V"], float(b["eff"])
+        basis_layer = str(b["layer"]) if "layer" in b.files else ""
+        basis = "loaded"
+        print(f"  basis from {a.basis}: {V.shape[0]} -> {V.shape[1]} at layer {basis_layer!r}")
 
     # ---- probe for the embedding layer ----
     probe = encode(codes[:64].astype(np.int64)).to(dev)
@@ -185,12 +225,40 @@ def main() -> None:
         tried.append((effective_dims(E), nm, tuple(acts[nm])))
     if not tried:
         raise SystemExit(f"{arch}: no probed layer produced a usable 2-D activation")
-    tried.sort(reverse=True)
+    # Sort on the MEASUREMENT, breaking ties on depth. `tried.sort(reverse=True)` compared
+    # the whole tuple, so an exact tie -- routine, because a Conv1d, its BatchNorm and its
+    # activation all emit the same tensor shape and near-identical participation ratios --
+    # was broken by the layer NAME, descending. That is not a measurement.
+    order = {nm: i for i, (nm, _) in enumerate(cand)}
+    tried.sort(key=lambda t: (-t[0], order[t[1]]))
     eff_probe, layer, _ = tried[0]
+    # The probe runs on this SHARD's first rows. The pool is built by concatenating
+    # reservoirs and is never shuffled, so shard k's rows are not shard 0's, and two shards
+    # measuring near-tied layers can pick different modules. Those modules routinely share a
+    # channel count, so projecting one through the other's basis succeeds and returns
+    # coordinates that are quietly wrong. When a basis is supplied it names the layer it was
+    # fitted on, and that layer is what this shard must use.
+    layer_source = "probe"
+    if basis_layer:
+        if basis_layer != layer:
+            print(
+                f"  NOTE probe picked {layer} ({eff_probe:.1f} eff dims) but the shared basis "
+                f"was fitted at {basis_layer}; using the basis layer so every shard lands in "
+                f"one coordinate system",
+                flush=True,
+            )
+        if basis_layer not in dict(model.named_modules()):
+            raise SystemExit(f"{arch}: basis layer {basis_layer!r} is not a module of this model")
+        layer, layer_source = basis_layer, "basis"
+        # `effective_dims_probe` must describe the layer actually hooked, or the meta's
+        # headline number belongs to a layer the run did not use.
+        # (falling back to the basis's own measurement when this shard's span did not
+        # happen to probe that layer, rather than to NaN, which would read as unusable)
+        eff_probe = next((d for d, nm, _ in tried if nm == layer), eff)
     del probe_rows
     print(
-        f"  embedding layer {layer} shape {acts[layer]} with {eff_probe:.1f} effective dims; "
-        + ", ".join(f"{nm}={d:.1f}" for d, nm, _ in tried[1:4]),
+        f"  embedding layer {layer} ({layer_source}) shape {acts.get(layer)} with "
+        f"{eff_probe:.1f} effective dims; " + ", ".join(f"{nm}={d:.1f}" for d, nm, _ in tried[1:4]),
         flush=True,
     )
     if eff_probe < 8:
@@ -207,15 +275,9 @@ def main() -> None:
         lambda m, i, o: grabbed.__setitem__("e", o.mean(-1) if o.dim() == 3 else o)
     )
 
-    # A shared basis turns this into ONE pass. Fitting it needs a sample of the raw
-    # activations, so when a basis is supplied the projection happens inline and the pool is
-    # read once; without one the old two-pass path still works for a self-contained run.
-    basis = None
-    if a.basis and Path(a.basis).exists():
-        b = np.load(a.basis)
-        mu, sd, V, eff = b["mu"], b["sd"], b["V"], float(b["eff"])
-        basis = "loaded"
-        print(f"  basis from {a.basis}: {V.shape[0]} -> {V.shape[1]}", flush=True)
+    # A shared basis turns this into ONE pass (it was loaded above, before the probe, because
+    # the layer it names is the layer this shard must hook). Without one the old two-pass
+    # path still works for a self-contained, single-shard run.
 
     def run_pass(project, want_raw, limit=0):
         """One sweep. Returns (preds, projected|None, raw_sample|None, seconds)."""
@@ -285,7 +347,9 @@ def main() -> None:
         "pool": a.pool,
         "n_candidates": int(n),
         "embed_layer": layer,
-        "embed_layer_shape": list(acts[layer]),
+        "embed_layer_source": layer_source,
+        "basis": a.basis or None,
+        "embed_layer_shape": list(acts.get(layer, ())),
         "effective_dims_raw": eff,
         "effective_dims_probe": eff_probe,
         "probed_layers": [{"layer": nm, "effective_dims": d} for d, nm, _ in tried],
