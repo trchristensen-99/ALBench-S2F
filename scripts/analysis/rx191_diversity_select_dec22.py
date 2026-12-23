@@ -56,9 +56,25 @@ def _load_embeddings(paths: list[str]) -> dict[str, np.ndarray]:
 
 
 def kmeanspp_batched(
-    X, k: int, seed: int, batch: int = 1, device: str = "cuda", log_every: int = 50
+    X,
+    k: int,
+    seed: int,
+    batch: int = 1,
+    device: str = "cuda",
+    log_every: int = 50,
+    rule: str = "farthest",
 ):
-    """D^2 sampling. batch=1 is exact k-means++; batch>1 draws that many centres per round."""
+    """Greedy coverage selection in one embedding space.
+
+    rule="farthest" is greedy farthest-point (LCMD): take the points furthest from everything
+    already chosen. That is what the registered `diversity_kmeans` actually does despite its
+    name, and it is the diversity-ONLY rule this arm needs -- no uncertainty term and no
+    fusion of any kind. rule="d2" samples proportional to squared distance instead, which is
+    k-means++ seeding; it is kept as the standard the batching below is checked against.
+
+    batch=1 is the exact sequential algorithm either way; batch>1 takes that many points per
+    round, which is what makes k=300,000 over tens of millions of candidates affordable.
+    """
     import torch
 
     g = torch.Generator(device=device).manual_seed(int(seed))
@@ -88,7 +104,11 @@ def kmeanspp_batched(
             perm = torch.randperm(rest.numel(), generator=g, device=device)[: k - n_chosen]
             chosen.append(rest[perm])
             break
-        idx = torch.multinomial(probs, b, replacement=False, generator=g)
+        if rule == "farthest":
+            # Deterministic: the b points currently least covered. Greedy LCMD.
+            idx = torch.topk(probs, b).indices
+        else:
+            idx = torch.multinomial(probs, b, replacement=False, generator=g)
         chosen.append(idx)
         n_chosen += int(idx.numel())
         # One distance update per ROUND rather than per centre: that is the whole saving.
@@ -123,7 +143,14 @@ def main() -> None:
     ap.add_argument("--k", type=int, required=True)
     ap.add_argument("--variant", required=True, choices=("a", "b", "both"))
     ap.add_argument("--pca_dim", type=int, default=64)
-    ap.add_argument("--batch", type=int, default=256, help="centres per D^2 round; 1 is exact")
+    ap.add_argument("--batch", type=int, default=256, help="points per round; 1 is exact")
+    ap.add_argument(
+        "--rule",
+        default="farthest",
+        choices=("farthest", "d2"),
+        help="farthest = greedy farthest-point (LCMD), which is what diversity_kmeans does "
+        "and the diversity-only rule this arm needs; d2 = k-means++ seeding",
+    )
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True, help="npz of selected indices")
     ap.add_argument(
@@ -148,6 +175,7 @@ def main() -> None:
         "k": a.k,
         "members": {k: int(v.shape[1]) for k, v in E.items()},
         "batch": a.batch,
+        "rule": a.rule,
         "pca_dim": a.pca_dim,
         "seed": a.seed,
     }
@@ -164,7 +192,7 @@ def main() -> None:
             Z.append((e - e.mean(0, keepdims=True)) / sd)
         J = pca(np.concatenate(Z, 1), a.pca_dim)
         print(f"variant a: joint space {J.shape}, PCA {time.time() - t0:.0f}s", flush=True)
-        picks["a"] = np.sort(kmeanspp_batched(J, a.k, a.seed, a.batch))
+        picks["a"] = np.sort(kmeanspp_batched(J, a.k, a.seed, a.batch, rule=a.rule))
         report["seconds_a"] = time.time() - t0
 
     if a.variant in ("b", "both"):
@@ -181,7 +209,7 @@ def main() -> None:
             # have chosen may already be in the batch from an earlier member; without the
             # slack the member silently contributes less than its share.
             sel = kmeanspp_batched(
-                P, min(want[nm] + len(seen), n), a.seed + i, a.batch, log_every=0
+                P, min(want[nm] + len(seen), n), a.seed + i, a.batch, log_every=0, rule=a.rule
             )
             take = [int(x) for x in sel if int(x) not in seen][: want[nm]]
             seen.update(take)
@@ -218,10 +246,10 @@ def main() -> None:
         name = sorted(E)[0]
         P = pca(E[name], a.pca_dim)
         t0 = time.time()
-        exact = set(kmeanspp_batched(P, kk, a.seed, 1, log_every=0).tolist())
+        exact = set(kmeanspp_batched(P, kk, a.seed, 1, log_every=0, rule=a.rule).tolist())
         t_exact = time.time() - t0
         t0 = time.time()
-        appr = set(kmeanspp_batched(P, kk, a.seed, a.batch, log_every=0).tolist())
+        appr = set(kmeanspp_batched(P, kk, a.seed, a.batch, log_every=0, rule=a.rule).tolist())
         t_appr = time.time() - t0
         ov = len(exact & appr)
         report["selfcheck"] = {
