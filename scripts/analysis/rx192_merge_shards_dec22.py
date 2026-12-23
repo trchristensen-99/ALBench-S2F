@@ -44,6 +44,13 @@ def main() -> None:
     ap.add_argument("--pool", default="", help="if given, the row count must match it")
     ap.add_argument("--out_dir", default="")
     ap.add_argument(
+        "--preds_only",
+        action="store_true",
+        help="concatenate predictions and skip the embeddings. The uncertainty rule reads "
+        "only member disagreement, so it needs no embedding half; at 60M rows that is ~0.4GB "
+        "per member instead of ~4.2GB and it does not wait on what the diversity rule needs",
+    )
+    ap.add_argument(
         "--allow_missing",
         action="store_true",
         help="merge what is present and stamp the gap; off by default because a partial "
@@ -98,7 +105,8 @@ def main() -> None:
                 )
             d = np.load(p)
             preds.append(d["pred"])
-            embs.append(d["emb"])
+            if not a.preds_only:
+                embs.append(d["emb"])
             rows += len(d["pred"])
         if len(layers) > 1:
             raise SystemExit(
@@ -112,19 +120,26 @@ def main() -> None:
                 "fitted its own basis instead of loading the shared one, so its embedding "
                 "is in its own coordinate system."
             )
-        P, E = np.concatenate(preds), np.concatenate(embs)
+        P = np.concatenate(preds)
+        E = None if a.preds_only else np.concatenate(embs)
         if expect_rows is not None and len(P) != expect_rows:
             raise SystemExit(f"{m}: merged {len(P):,} rows but the pool has {expect_rows:,}")
         out = f"{out_dir}/{a.tag}_{m}.npz"
-        np.savez(out + ".tmp.npz", pred=P, emb=E)
+        np.savez(out + ".tmp.npz", pred=P, **({} if E is None else {"emb": E}))
         Path(out + ".tmp.npz").replace(out)
         report["members"][m] = {
             "rows": int(len(P)),
-            "emb_dim": int(E.shape[1]),
+            "emb_dim": None if E is None else int(E.shape[1]),
+            "preds_only": bool(a.preds_only),
             "layer": layers.pop() if layers else None,
             "out": out,
         }
-        print(f"{m}: {len(P):,} rows, emb {E.shape[1]}d -> {out}", flush=True)
+        print(
+            f"{m}: {len(P):,} rows, "
+            + ("predictions only" if E is None else f"emb {E.shape[1]}d")
+            + f" -> {out}",
+            flush=True,
+        )
 
     json.dump(report, open(f"{out_dir}/{a.tag}_merge_report.json", "w"), indent=1)
     print(f"\nmerged {len(report['members'])} member(s); {len(missing)} missing pair(s)")
