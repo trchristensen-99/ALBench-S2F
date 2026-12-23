@@ -127,6 +127,19 @@ for d in dirs:
         f"{len(trunc)} truncated"
         + (f", val_r max {vp[-1]:.4f} med {vp[len(vp) // 2]:.4f}" if vp else "")
     )
+    # The two numbers the proposer was told it is judged on. The DIFFERENCE is the one that
+    # separates a real two-condition model from one that predicts a single number and copies
+    # it: that model scores well on each column and near zero on their difference.
+    cols = [m.get("val_pearson_per_col") for m in tr if m.get("val_pearson_per_col")]
+    dif = [m.get("val_pearson_diff") for m in tr if m.get("val_pearson_diff") is not None]
+    if cols:
+        k = [c[0] for c in cols]
+        h = [c[1] for c in cols if len(c) > 1]
+        print(
+            f"       per-condition val r: K562 med {np.median(k):.4f}"
+            + (f", HepG2 med {np.median(h):.4f}" if h else "")
+            + (f", DIFFERENCE med {np.median(dif):.4f} max {max(dif):.4f}" if dif else "")
+        )
     for b in bad:
         print(f"       !! {b}")
     failed += bool(bad)
