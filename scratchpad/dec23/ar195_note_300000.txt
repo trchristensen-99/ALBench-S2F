@@ -1,0 +1,42 @@
+THE TRAINING SET FOR THIS RUN IS 300,000 SEQUENCES AND IT HAS TWO TARGETS.
+
+Those are the two facts most likely to mislead you, because the architectures you are about to
+be shown were almost all selected on 10,000-30,000 rows against a SINGLE target. Read the
+measured numbers below before choosing epochs, batch size or head shape.
+
+SIZE. Train: 300,000 oracle-labelled 200-bp human MPRA inserts from the chromosome-train
+split, shown to you inside 20 real plasmid bases on each side (240 bp in). Validation: 29,449
+real chr19/21/X sequences, never trained on. chr7 and chr13 are held out as test and you never
+see them.
+
+TWO CONDITIONS. Column 0 is K562, column 1 is HepG2, both log2FC from the same oracle
+ensemble. On these exact training rows the two columns correlate at r = 0.842. That number is
+the whole design problem for the head: 0.842 is high enough that a shared trunk with a
+two-unit output is the obvious shape and two separate towers would waste most of the capacity,
+but it is far from 1, so a model that effectively predicts one number and copies it will score
+well on each column separately and badly on their DIFFERENCE. The difference is the quantity
+the downstream library actually needs, and it is scored.
+
+THE RIGHT NUMBER OF EPOCHS FALLS AS THE CORPUS GROWS. On 669,000 rows of this same assay the
+reference search's models converge at best_epoch 66-115, median 90; the same author's
+30,000-row search needed 240-360. The tuned LegNet recipe for this size is 300 epochs at batch
+1024 (adamw, lr 0.01, wd 0.05, one-cycle). Treat 100-300 as the range that converges here. A
+longer schedule is not "safer": the per-model time cap will stop it before one-cycle anneals,
+and the model is then scored at a learning rate it was never meant to be evaluated at.
+
+WHAT A MODEL COSTS AT THIS SIZE, MEASURED, NOT ESTIMATED.
+  * Over 17,326 stored model metas, the models that stopped on their OWN rule (patience,
+    before the requested epoch) needed, at the 90th percentile, 68 minutes on an H100 and 194
+    minutes on a V100 at exactly this size. Your cap is set from that measurement and scales
+    with the card you land on, so it is not the thing to design around -- convergence is.
+  * A 1.07M-parameter proposal at batch_size 128 took 104 minutes on an H100 for 90 epochs,
+    about 1.2 min/epoch. A 1.9M-parameter LegNet at batch 1024 is roughly a fifth of that per
+    row.
+  * The difference is almost entirely BATCH SIZE, not capacity. At this many rows a small
+    batch buys optimizer steps you do not need and costs an order of magnitude in wall clock.
+    Batches of 512-2048 are what fit here; 128 does not.
+
+SO: pick the batch size first from the budget, then the epochs, then spend what is left on
+capacity. Parameter count is the cheap axis at this size and batch size is the expensive one,
+which is the opposite of the regime these searches usually run in. A model that uses most of
+its time budget is the intent; a model stopped by the cap mid-schedule is a wasted slot.

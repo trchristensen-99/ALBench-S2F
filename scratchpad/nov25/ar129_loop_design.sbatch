@@ -111,7 +111,6 @@ if [ "$i" -lt 8 ]; then
   # model count scales with ROUNDS x PER. When the quota is the binding constraint -- which
   # it has been, not GPUs -- raising PER buys models for free. AR_PER/AR_ROUNDS make that
   # settable without editing the cell table.
-  PER="${AR_PER:-$PER}"; ROUNDS="${AR_ROUNDS:-$ROUNDS}"
   TAG="ctx${CTX}_ep${EP}_rep${REP}"
 else
   CTX=1; EP=1; REP=1
@@ -124,6 +123,8 @@ else
     # variable AFTER the proposer check had already passed, which reads as a code fault.
     *) ROUNDS=6;  PER=4  ;;
   esac
+  # An explicit AR_PER/AR_ROUNDS must override the shape-cell case, not lose to it.
+  PER="${AR_PER:-$PER}"; ROUNDS="${AR_ROUNDS:-$ROUNDS}"
   TAG="shape_r${ROUNDS}x${PER}"
   [ "$i" -ge 11 ] && TAG="var_i${i}"
 fi
@@ -200,9 +201,16 @@ if [ "${AR_ELITES:-0}" != "0" ]; then
   TAG="${TAG}_el${AR_ELITES}"
 fi
 if [ "$CTX" -eq 1 ]; then
-  # The standard, taken from harness_standard rather than retyped: 20 real plasmid bases per
-  # side and a +-10 shift over real sequence. seq_len is then derived, not passed.
-  ARGS+=(--flank_ctx 20 --shift_max 10)
+  # The standard, now REALLY read from harness_standard.py. This block used to pass a literal
+  # `--flank_ctx 20 --shift_max 10` under a comment claiming it came from the standard, which
+  # is worth nothing: when the sw38_ context sweep moves the constant, the cell keeps the old
+  # value while its own comment says it is using the new one. A no-op while the standard is
+  # 20/10, which is the point -- it costs nothing and stops the comment being a lie.
+  # seq_len is still derived from these, not passed.
+  read -r STD_F STD_S < <(.venv/bin/python -c \
+    'from albench.arch_search.harness_standard import FLANK_CTX, SHIFT_MAX; print(FLANK_CTX, SHIFT_MAX)')
+  [ -n "${STD_F:-}" ] && [ -n "${STD_S:-}" ] || { echo "ar129: could not read harness_standard"; exit 1; }
+  ARGS+=(--flank_ctx "$STD_F" --shift_max "$STD_S")
 else
   ARGS+=(--seq_len 200)
 fi
