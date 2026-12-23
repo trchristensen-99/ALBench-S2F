@@ -1,23 +1,25 @@
-"""Assemble one arm's heterogeneous ensemble by MARGINAL contribution, then weight it.
+"""Weight every candidate with a positive ElasticNetCV and let it decide who is in.
 
-Two rules this follows, both of them corrections to things that look reasonable and are not:
+SELECTION IS THE FIT. ElasticNetCV with positive=True is fitted on the validation
+predictions of ALL candidates at once; a member that does not reduce validation error gets
+weight zero and is out. There is no greedy pass and no diversity filter on top.
 
-  SELECT ON WHAT A MEMBER ADDS, not on how good it is alone. Members are added greedily by
-  the validation r of the ensemble WITH the candidate in it, and a candidate is rejected
-  when its residuals are nearly the same as the current ensemble's -- correlation above the
-  threshold -- because a member that is wrong in the same places adds nothing to blend over
-  however high its solo score is.
+WHY THE RESIDUAL-CORRELATION GATE WAS REMOVED. A low residual correlation has two causes
+that look identical from the outside: a model can be interestingly different, or it can
+simply be wrong in idiosyncratic ways. Large unstructured errors decorrelate from
+everything, so a rule that rewards low correlation systematically promotes weak models.
+This run produced the example: `var_i19` was the least-correlated model in the matrix
+(0.766 against the strongest member) and also the weakest, and a gate framed around
+decorrelation is an argument for including it. The least-squares fit has no such failure --
+it only ever asks whether a column reduces error.
 
-  DO NOT SELECT ON PREDICTION UNCERTAINTY. Spread across members tracks how hard a sequence
-  is, not how much a member contributes, so a bank chosen that way fills up with models that
-  agree about easy rows and disagree about noisy ones.
+Diversity still matters, but it belongs in candidate GENERATION: distinct inductive biases,
+different families, different input-processing mechanisms. The pairwise residual-correlation
+matrix is therefore still computed and reported, as a DESCRIPTIVE check on whether the
+candidates we generated are actually different from one another -- never as a filter.
 
-Weighting is the project's canonical positive ElasticNetCV stack, fitted per cell on that
-cell's own validation predictions and applied unchanged to every test set, so a member that
-earns no weight is dropped by the fit rather than by hand.
-
-The greedy path is recorded in full -- what was offered, what was taken, what was refused
-and why -- because "the ensemble is these five models" is not reproducible and the path is.
+The weights are fitted per cell on that cell's own validation predictions and applied
+unchanged to every test set, with the plain mean kept as a control.
 """
 
 from __future__ import annotations
@@ -49,12 +51,11 @@ def main() -> None:
     ap.add_argument("--data", required=True, help="the arm's training npz, for val_y / test_y")
     ap.add_argument("--out", required=True)
     ap.add_argument(
-        "--max_resid_r",
-        type=float,
-        default=0.9,
-        help="refuse a candidate whose residuals correlate with the ensemble's above this",
+        "--max_members",
+        type=int,
+        default=0,
+        help="kept only for provenance; ElasticNetCV decides membership and 0 means no cap",
     )
-    ap.add_argument("--max_members", type=int, default=12)
     ap.add_argument(
         "--cell",
         default="mean",
@@ -120,60 +121,39 @@ def main() -> None:
         + ", ".join(f"{m['name'].split('_')[-2]}={m['solo']:.4f}" for m in members[:8])
     )
 
-    chosen = [members[0]]
-    path = [
-        {"step": 1, "added": members[0]["name"], "val_r": members[0]["solo"], "reason": "best solo"}
-    ]
-    refused = []
-    while len(chosen) < a.max_members:
-        cur = np.mean([m["val"] for m in chosen], 0)
-        cur_res = va_y - cur
-        best, best_r, best_rr = None, score(cur), None
-        for m in members:
-            if m in chosen:
-                continue
-            # Residual correlation, averaged over the three cells: a member that errs where
-            # the ensemble already errs cannot be blended into an improvement.
-            rr = float(np.mean([pear(cur_res[:, j], (va_y - m["val"])[:, j]) for j in range(3)]))
-            if rr > a.max_resid_r:
-                refused.append({"name": m["name"], "resid_r": rr, "solo": m["solo"]})
-                continue
-            cand = score(np.mean([x["val"] for x in chosen] + [m["val"]], 0))
-            if cand > best_r:
-                best, best_r, best_rr = m, cand, rr
-        if best is None:
-            break
-        chosen.append(best)
-        path.append(
-            {
-                "step": len(chosen),
-                "added": best["name"],
-                "val_r": best_r,
-                "resid_r_with_ensemble": best_rr,
-                "solo": best["solo"],
-            }
-        )
-        print(f"  + {best['name']}  val r {best_r:.4f}  resid_r {best_rr:.3f}", flush=True)
-
-    # ---- weight the chosen set, per cell, on that cell's own validation predictions ----
-    val_X = np.stack([m["val"] for m in chosen])  # (M, n_val, 3)
-    test_X = np.stack([m["test"] for m in chosen])
+    # Every candidate is offered to the fit. Membership is whatever gets a non-zero weight
+    # in at least one cell -- decided by validation error, not by a hand-set rule.
+    val_all = np.stack([m["val"] for m in members])
+    test_all = np.stack([m["test"] for m in members])
     blend_val = np.zeros_like(va_y)
     blend_test = np.zeros_like(te_y)
-    info = {}
-    enets = {}
+    info, enets, coefs = {}, {}, {}
     for j, c in enumerate(CELLS):
         tp, vp, nfo, enet = fit_elasticnet_stack(
-            val_X[:, :, j], va_y[:, j], test_X[:, :, j], return_info=True, return_estimator=True
+            val_all[:, :, j], va_y[:, j], test_all[:, :, j], return_info=True, return_estimator=True
         )
         blend_val[:, j], blend_test[:, j] = vp, tp
-        info[c] = nfo
-        enets[c] = enet
+        info[c], enets[c] = nfo, enet
+        coefs[c] = np.asarray(enet.coef_, float)
 
-    # Pairwise residual correlation across EVERY candidate, not just the chosen ones. Two
-    # members that err in the same places cannot be blended into an improvement however good
-    # each looks alone, and this matrix is the direct test of whether the distilled CAMEO
-    # students are near-duplicates of one another.
+    W = np.stack([coefs[c] for c in CELLS])  # (3, n_candidates)
+    kept_idx = [i for i in range(len(members)) if np.abs(W[:, i]).max() > 0]
+    chosen = [members[i] for i in kept_idx]
+    print(f"\nElasticNetCV kept {len(chosen)} of {len(members)} candidates")
+    print(f"{'member':<34}{'solo val r':>11}{'min':>9}" + "".join(f"{c:>10}" for c in CELLS))
+    order = sorted(range(len(members)), key=lambda i: -np.abs(W[:, i]).max())
+    for i in order:
+        m = members[i]
+        mark = "" if i in kept_idx else "   dropped (weight 0 in every cell)"
+        print(
+            f"{m['name'].replace('rx191_base_', '')[:33]:<34}{m['solo']:>11.4f}"
+            f"{m['train_min']:>9.0f}" + "".join(f"{W[j, i]:>10.3f}" for j in range(3)) + mark
+        )
+
+    # DESCRIPTIVE ONLY. This says whether the candidates we generated are genuinely
+    # different architectures; it does not decide membership. A low value can mean a model
+    # is interestingly different or merely wrong in unstructured ways, and those are
+    # indistinguishable here -- which is why the fit, not this matrix, does the selecting.
     names = [m["name"] for m in members]
     R = np.ones((len(members), len(members)))
     for i, mi in enumerate(members):
@@ -187,17 +167,18 @@ def main() -> None:
                 )
             )
             R[i, jx] = R[jx, i] = v
-    print("\npairwise residual correlation on validation (mean over the 3 cells)")
+    print("\npairwise residual correlation on validation (descriptive, not a filter)")
     short = [n.replace("rx191_base_", "")[:13] for n in names]
     print(f"{'':<16}" + "".join(f"{x[:7]:>8}" for x in short))
     for i, x in enumerate(short):
-        print(f"{x:<16}" + "".join(f"{R[i, jx]:>8.3f}" for jx in range(len(names))))
-    print(
-        "\ncost per run (this corpus): "
-        + ", ".join(
-            f"{s_[0]} {s_[1]:.0f} min" for s_ in [(m["arch"], m["train_min"]) for m in members]
+        flag = "" if i in kept_idx else "  (dropped)"
+        print(f"{x:<16}" + "".join(f"{R[i, jx]:>8.3f}" for jx in range(len(names))) + flag)
+    kept_r = [R[i, jx] for i in kept_idx for jx in kept_idx if i < jx]
+    if kept_r:
+        print(
+            f"\nmean residual r among KEPT members {np.mean(kept_r):.3f} "
+            f"(all candidates {np.mean(R[np.triu_indices(len(members), 1)]):.3f})"
         )
-    )
 
     report = {
         "dir": a.dir,
@@ -220,14 +201,20 @@ def main() -> None:
         # about the study design and not a logistics note, so the cost travels with the set.
         "chosen_train_min": {m["arch"]: m["train_min"] for m in chosen},
         "chosen_total_gpu_hours_per_arm": round(sum(m["train_min"] for m in chosen) / 60, 2),
-        "greedy_path": path,
-        "refused_for_residual_correlation": refused,
-        "max_resid_r": a.max_resid_r,
+        "selection": "positive ElasticNetCV over all candidates; no greedy pass, no gate",
+        "weights": {
+            c: {members[i]["name"]: float(W[j, i]) for i in range(len(members))}
+            for j, c in enumerate(CELLS)
+        },
+        "dropped": [members[i]["name"] for i in range(len(members)) if i not in kept_idx],
         "stack": {c: info[c] for c in CELLS},
         "val_r": {c: pear(blend_val[:, j], va_y[:, j]) for j, c in enumerate(CELLS)},
         "test_r": {c: pear(blend_test[:, j], te_y[:, j]) for j, c in enumerate(CELLS)},
         "mean_control_test_r": {
-            c: pear(test_X[:, :, j].mean(0), te_y[:, j]) for j, c in enumerate(CELLS)
+            c: pear(test_all[kept_idx][:, :, j].mean(0), te_y[:, j]) for j, c in enumerate(CELLS)
+        },
+        "mean_control_all_candidates": {
+            c: pear(test_all[:, :, j].mean(0), te_y[:, j]) for j, c in enumerate(CELLS)
         },
     }
     report["test_r_mean"] = float(np.mean(list(report["test_r"].values())))
