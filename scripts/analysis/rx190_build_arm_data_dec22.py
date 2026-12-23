@@ -83,9 +83,11 @@ def main() -> None:
     ap.add_argument(
         "--take",
         default="tail",
-        choices=("tail", "all"),
-        help="'tail' takes the last n_add rows, which is where run_al appends its selection",
+        choices=("tail", "all", "slice"),
+        help="'tail' takes the last n_add rows, where run_al appends its selection; "
+        "'slice' takes n_add rows from --offset, for disjoint subsample replicates",
     )
+    ap.add_argument("--offset", type=int, default=0, help="first row when --take slice")
     ap.add_argument(
         "--no_calibrate",
         action="store_true",
@@ -129,6 +131,17 @@ def main() -> None:
         if len(sel_seqs) < a.n_add:
             raise SystemExit(f"{a.sel} has {len(sel_seqs)} rows, fewer than n_add {a.n_add}")
         sel_seqs, sel_y = sel_seqs[-a.n_add :], sel_y[-a.n_add :]
+    elif a.take == "slice":
+        # Disjoint windows of one parent selection. This is SUBSAMPLE variance, not pool
+        # replicate variance: the draws share a parent selection, so they cannot show the
+        # pool-to-pool term, which this project measures at about twice the seed term.
+        if a.offset + a.n_add > len(sel_seqs):
+            raise SystemExit(
+                f"slice [{a.offset}, {a.offset + a.n_add}) runs past the {len(sel_seqs)} "
+                f"rows in {a.sel}"
+            )
+        sel_seqs = sel_seqs[a.offset : a.offset + a.n_add]
+        sel_y = sel_y[a.offset : a.offset + a.n_add]
     # The stamps are the only thing that can contradict the command line. When they are
     # absent the cross-check is not "passing", it is not happening -- say which, because a
     # guard that silently does nothing is how a mislabelled arm gets built. (They were
@@ -240,6 +253,10 @@ def main() -> None:
         "rule": a.rule,
         "replicate": a.rep,
         "take": a.take,
+        "slice_offset": a.offset if a.take == "slice" else None,
+        "replicate_kind": "subsample of one parent selection"
+        if a.take == "slice"
+        else "whole selection",
         "calibration": cal,
         "acq_method_stamp": str(s["acq_method"]) if "acq_method" in s.files else None,
         "acq_from_stamp": str(s["acq_from"]) if "acq_from" in s.files else None,
