@@ -84,6 +84,17 @@ D="${AR_D:-300000}"
 i=$SLURM_ARRAY_TASK_ID
 CTX_FULL="$KOO/bin/ar195_ctx_${D}.txt"
 CTX_SIZE="$KOO/bin/ar195_ctx_${D}_sizeonly.txt"
+# THE SIZE LADDER (cells 80+) reads a per-size note generated from time_budget's constants
+# rather than a hand-written one, and draws EVERY rung from the one 639,279-row chr-train
+# corpus. That matters: the 600k anchors that supplied six of the ten most complementary
+# pairs among competent models are the only cells in this study trained on that corpus AND
+# the only ones at that size, so "size decorrelates residuals" is, as it stands, confounded
+# with "a different corpus decorrelates residuals". Holding the corpus fixed and moving only
+# D separates them. The corpus is nested -- 0 of the 300,000 rows at D=300k are absent from
+# the 600k prefix -- so a rung really is a prefix of the next and nothing but quantity varies.
+CTX_SZ_FULL="$KOO/bin/ar195_ctx_sz${D}.txt"
+CTX_SZ_SIZE="$KOO/bin/ar195_ctx_sz${D}_sizeonly.txt"
+SZ_POOL="$KOO/pools_multicell/ar190_600k/chr_train_all_alleles.multicell.npz"
 
 # THE CELL TABLE. Model count = ROUNDS x PER, fixed at 8 for the 300k wave.
 #   0-3   the WIDTH ladder, everything else at the archive default. The primary axis.
@@ -94,6 +105,7 @@ CTX_SIZE="$KOO/bin/ar195_ctx_${D}_sizeonly.txt"
 #   10-11 the CAMEO prior, on and off, at both ends of the width ladder.
 #   20-21 the 600k anchors (6 models), H100-only via AR_CONSTRAINT.
 EXTRA=()
+POOL_OVERRIDE=""
 case "$i" in
   0)  TAG=w1x8;            ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
   1)  TAG=w2x4;            ROUNDS=2; PER=4; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
@@ -175,6 +187,23 @@ case "$i" in
   71) TAG=f12_w1x12_explore; ROUNDS=1; PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=explore;      GUID=open;       CTXF="$CTX_FULL" ;;
   72) TAG=w2x4_explore;    ROUNDS=2;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=explore;       GUID=open;       CTXF="$CTX_FULL" ;;
   73) TAG=w2x4_noprior;    ROUNDS=2;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=minimal;    CTXF="$CTX_SIZE" ;;
+  # ---------------------------------------------------------------------------------------
+  # FOURTH WAVE: THE SIZE LADDER (80-84). These five indices are SHAPES, not cells -- D comes
+  # from AR_D, so each index becomes one cell per rung and five indices give twenty cells
+  # across D = 150k / 300k / 450k / 600k. 900k was asked for and is not possible: the corpus
+  # holds 639,279 rows, so 600k is the top rung that exists.
+  #
+  # WHY THIS AND NOT MORE WIDTH RUNGS. With a 0.95 quality floor the two 600k anchors supply
+  # six of the ten most complementary pairs while being 2 of 41 cells, and between-cell
+  # residual decorrelation from loop shape is only -0.033. Size looks like the bigger lever.
+  # The shapes here are deliberately the three the width ladder already characterised
+  # (1x8, 2x4, 4x2) so that shape is a controlled covariate rather than a second free axis,
+  # and the model count stays 8 throughout.
+  80) TAG=sz_w2x4;      ROUNDS=2; PER=4; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect; GUID=none; CTXF="$CTX_SZ_FULL"; POOL_OVERRIDE="$SZ_POOL" ;;
+  81) TAG=sz_w2x4_rep2; ROUNDS=2; PER=4; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect; GUID=none; CTXF="$CTX_SZ_FULL"; POOL_OVERRIDE="$SZ_POOL" ;;
+  82) TAG=sz_w1x8;      ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect; GUID=none; CTXF="$CTX_SZ_FULL"; POOL_OVERRIDE="$SZ_POOL" ;;
+  83) TAG=sz_w1x8_rep2; ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect; GUID=none; CTXF="$CTX_SZ_FULL"; POOL_OVERRIDE="$SZ_POOL" ;;
+  84) TAG=sz_w4x2;      ROUNDS=4; PER=2; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect; GUID=none; CTXF="$CTX_SZ_FULL"; POOL_OVERRIDE="$SZ_POOL" ;;
   *)  echo "ar195: no cell $i"; exit 1 ;;
 esac
 # Env overrides applied AFTER the table so the table cannot silently clobber them -- the ar129
@@ -198,7 +227,7 @@ case "$D" in
   600000) DEF_POOL="$KOO/pools_multicell/ar190_600k/chr_train_all_alleles.multicell.npz" ;;
   *)      DEF_POOL="" ;;
 esac
-POOL="${AR_POOL:-$DEF_POOL}"
+POOL="${AR_POOL:-${POOL_OVERRIDE:-$DEF_POOL}}"
 [ -f "$POOL" ] || { echo "ar195: no multi-condition pool for D=$D at '${POOL}'"; exit 1; }
 [ -f "$CTXF" ] || { echo "ar195: no context file $CTXF"; exit 1; }
 TAG="${TAG}_n${NOUT}_d${D}"
