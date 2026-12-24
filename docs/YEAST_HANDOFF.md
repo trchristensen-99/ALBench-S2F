@@ -5,7 +5,8 @@ behalf, with **no access to the originating conversation or to the author's note
 needed to understand what we learned, what to run, what to verify, and what is *not* built yet is
 below.
 
-Snapshot: **2026-12-24** (second revision, after the yeast path was built and run). Job IDs and queue states go stale within hours — every piece of live
+Snapshot: **2026-12-24** (third revision, after the yeast path was built, run, and pointed at the
+two-condition target). Job IDs and queue states go stale within hours — every piece of live
 state in this document is a command you re-run, never a number you read off the page.
 
 Repo: `https://github.com/trchristensen-99/ALBench-S2F`
@@ -16,20 +17,38 @@ Cluster copy (CSHL): `/grid/wsbs/home_norepl/christen/ALBench-S2F`
 ```bash
 # fork, then:
 git remote add upstream https://github.com/trchristensen-99/ALBench-S2F.git
-albench doctor                      # which data assets you have; 8 of them are yeast
+albench doctor                      # which data assets you have; 9 of them are yeast
 
-# one yeast student, on a nested 600k corpus, scored on the DREAM eval panel
-python scripts/yeast/bench33_yeast.py --D 600000 --arch dream_rnn --cfg e150 \
-  --seeds 0=123456 --corpus outputs/yeast_corpus/random_d600000.npz \
-  --val outputs/yeast_corpus/val_dream20k.npz
+# one yeast student on the DEFAULT corpus: glucose/glycerol, two measured label columns,
+# scored on the DREAM eval panel and on the contrast endpoint. Nothing to pass.
+python scripts/yeast/bench33_yeast.py --D 600000 --arch dream_rnn --cfg e150 --seeds 0=123456
 
 # the architecture search on the same corpus (--task yeast is NOT optional)
 python -m albench.arch_search.arch_autoresearch --task yeast \
-  --reservoir_cache outputs/yeast_corpus/random_d600000.npz \
-  --val_cache outputs/yeast_corpus/val_dream20k.npz \
+  --reservoir_cache outputs/yeast_corpus/pair_GluGly_d600000.npz \
   --D 600000 --out_dir <out> --rounds 12 --per_round 4 \
   --max_params 4000000 --elites 0 --requeue --resume
 ```
+
+**The default is the two-condition corpus, and that is the whole point.** The library is
+bought for the *difference* between two growth conditions, so a student that predicts one
+condition cannot be selected on the objective at all. `--n_out` and `--val_cache` are not in
+the command above because the **pool decides**: the loop reads the corpus's label-column
+count and takes the matching yeast validation set (`val_glugly20k.npz` for two columns,
+`val_dream20k.npz` for one). Pass a mismatched pair and it is refused by name, in both
+directions, before a GPU is touched.
+
+The single-condition DREAM corpora (`random_d*.npz`) are still here and still supported —
+they are the right thing for pretraining and for comparing with the published challenge —
+but they are **not** the default, and a run on them says so in its artefacts
+(`n_out=1`, `label_id=dream_measured`). Add `--family random` to `bench33_yeast.py`, or point
+`--reservoir_cache` at one.
+
+> Until 2026-12-24 this block read `random_d600000.npz` with `--val_cache val_dream20k.npz`
+> — one label column on both sides. The architecture search it describes therefore optimised
+> single-condition students and could not select on the contrast objective at all, because
+> **no two-condition yeast validation set existed**. Nothing crashed. If you have a run from
+> before that date, check its `n_out` in the meta before comparing it with anything here.
 
 There is a **second, independent architecture search** you can run on the same corpus with the
 same trainer: evoloop (open source, MIT, `https://github.com/cameo-db/evoloop`). It is the loop
@@ -38,11 +57,14 @@ the strongest models on the human version of this task came out of, and running 
 `evoloop_search/README.md` is our adapter and its setup; [§4.5](#45-running-both-loops) is what to
 run on 4 GPUs versus 40, what each design costs, and what to cut first.
 
-**Data.** Single-condition bulk, validation and test: Random Promoter DREAM Challenge 2022,
-Zenodo 10633252 (doi:10.5281/zenodo.10633252), cluster
-`/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/`. The glucose/glycerol condition
-pair: de Boer et al., *Nat Biotechnol* 38:56–65 (2020), doi:10.1038/s41587-019-0315-8, **NCBI
-GEO GSE104878**, cluster `/grid/koo/home/christen/nov25_extra/yeast_deboer/`. See
+**Data.** The two-condition target — the default — is de Boer et al., *Nat Biotechnol*
+38:56–65 (2020), doi:10.1038/s41587-019-0315-8, **NCBI GEO GSE104878**, cluster
+`/grid/koo/home/christen/nov25_extra/yeast_deboer/`, stamped **`deboer_measured`**.
+Single-condition bulk, validation and test: Random Promoter DREAM Challenge 2022, Zenodo
+10633252 (doi:10.5281/zenodo.10633252), cluster
+`/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/`, stamped **`dream_measured`**. The
+two stamps are not decoration: they are what a later reader uses to decide whether two corpora
+are comparable, and until 2026-12-24 the de Boer pair wore the DREAM one. See
 [§6](#6-data-where-it-is-and-where-it-came-from) for the file-by-file mapping and the evidence.
 
 **Three things to read before designing anything**, each of which has already cost someone:
@@ -220,7 +242,14 @@ differences are smallest.
 | glucose / galactose | 0.821 | — |
 | complex / defined (Vaishnav 2022) | 0.978 | 0.248 |
 
-**Decision: glucose/glycerol.** 5.8x the recoverable contrast of complex/defined.
+**Decision: glucose/glycerol.** 5.8x the recoverable contrast of complex/defined. **It is the
+repo's default corpus**, and the metric above lives in `albench/core/contrast.py`
+(`contrast_metrics`), computed and stamped into every two-condition model's meta as
+`val_contrast_recovered`. `r2_from_corr` and `r2_explained` are both reported and are *not*
+the same number: the first is `r_diff**2` (ranking only, scale-free), the second is
+`1 - SSE/SST` (ranking **and** scale, which a miscalibrated head fails). Closing the gap
+between them is what distinguishes a loss that changed the learning from one that only
+rescaled the output.
 
 Two traps in the complex/defined option:
 
@@ -303,8 +332,22 @@ What is used instead, fixed once in `scripts/yeast/build_yeast_corpus.py`:
 - a **random split under seed 42**, applied after deduplication, with the eval panel and the
   validation rows excluded by sequence — compared on the 150 bp window, not the raw row, since
   two rows that differ only outside the 80 bp variable region are the same input to a student;
-- `val_dream20k.npz`, 20,000 rows from the DREAM validation split, disjoint from every corpus;
+- **`val_glugly20k.npz`** (the default), 20,000 **two-condition** rows carved from the *tail*
+  of the same shuffled de Boer pool the `pair_GluGly_d*` corpora are taken from the *head* of,
+  so no pair corpus at any size can contain one of them — exact disjointness is a property of
+  the slicing, not a thing to hope for;
+- `val_dream20k.npz`, 20,000 single-condition rows from the DREAM validation split, disjoint
+  from every `random_d*` corpus — for a single-condition run;
 - the same rows for every arm, so a corpus comparison varies the corpus and nothing else.
+
+**One substitution is not zero substitutions, and the tail carve does not give it to you.**
+Of a 20,000-row tail carve, **4 rows had a one-substitution neighbour in the remaining
+993,117**. That is not a random-sequence coincidence — an 80-mer has 4^80 neighbours, so
+chance collisions at this scale are nil — it is real near-duplication in the de Boer library,
+the same oligo with a synthesis or sequencing difference. They are dropped from the
+**validation** side (the tail is cut 2,000 rows wider than it needs to be for exactly this),
+never from the pool, so the corpora stay byte-identical prefixes of the same shuffled order
+and every number measured on them stays comparable. `--val-margin` is the knob.
 
 **And it is audited, not assumed.** `scripts/yeast/audit_split.py` measures the half that
 construction does not cover. Exact overlap is excluded by construction; near-duplication is
@@ -317,31 +360,41 @@ overlaps have already cost this project a re-run (`gc_matched` sharing 285–317
 `gc_sweep`; `zoonomia_orthologs` at 15.4% exact duplicates), both of which looked like
 generalisation.
 
-**Result, measured 2026-12-24** on `random_d600000`, `random_d1000000` and
-`pair_GluGly_d600000`, against all 63,400 classified panel sequences:
+**Result, re-measured 2026-12-24** on `pair_GluGly_d600000` + `val_glugly20k` (the default),
+`random_d600000` + `val_dream20k`, and `random_d1000000` + `val_glugly20k` (the cross-source
+case, which construction does **not** cover), against all 63,400 classified panel sequences:
 
 ```
-exact overlap with the corpus              0
-one substitution from a corpus sequence    0     (240 neighbours per panel sequence enumerated)
-validation overlap with the corpus         0
-corpus rows unique                         600,000 / 600,000 and 1,000,000 / 1,000,000
-corpus row length                          150 bp, every row
+                                        pair/glugly   random/dream   random_1M/glugly
+eval panel, exact overlap with corpus        0             0                0
+eval panel, one substitution from corpus     0             0                0
+validation, exact overlap with corpus        0             0                0
+validation, one substitution from corpus     0             0                0
+corpus rows unique                      600,000/600,000  600,000/600,000  1,000,000/1,000,000
+corpus row length                            150 bp, every row
 ```
 
 Zero on every class, including the 46,641 SNV sequences, which is the result the SNV argument
-above predicts only if the corpus really is disjoint. Run it on any corpus you build:
+above predicts only if the corpus really is disjoint. The third column matters: the DREAM and
+de Boer libraries are different experiments, so nothing in the construction says a de Boer
+validation row cannot appear in a DREAM corpus — the pretrain-on-`random`-then-finetune route
+depends on it not happening, and it does not. Run it on any corpus you build; it **exits
+non-zero on any overlap**, so it can sit in a build step:
 
 ```bash
-python scripts/yeast/audit_split.py --corpus <corpus.npz> --val outputs/yeast_corpus/val_dream20k.npz
+python scripts/yeast/audit_split.py --corpus outputs/yeast_corpus/pair_GluGly_d600000.npz \
+  --val outputs/yeast_corpus/val_glugly20k.npz
 ```
 
-Output: `/grid/koo/home/christen/nov25_extra/outputs/yd206/split_*.json`.
+Output: `logs/yd207/split_*.json`, and the earlier run at
+`/grid/koo/home/christen/nov25_extra/outputs/yd206/split_*.json`.
 
-For the two-condition arm, the paired set is `pair_GluGly.tsv`, **1,013,124 rows** measured in
-both conditions — that is the ceiling for a two-condition model. A larger single-condition set
-for pretraining comes from the DREAM `train.txt` (6,065,325 unique usable rows after
-deduplication and panel exclusion), but it is **glucose only**, so a model pretrained on it has
-seen one arm of the pair and not the other.
+For the two-condition arm the paired set is `pair_GluGly.tsv`, **1,013,124 rows** measured in
+both conditions; after deduplication, panel exclusion and the 22,000-row validation carve,
+**991,117 are available for training** — that is the ceiling for a two-condition model, and
+the 600k rung uses 61% of it. A larger single-condition set for pretraining comes from the
+DREAM `train.txt` (6,065,325 unique usable rows), but it is **glucose only**, so a model
+pretrained on it has seen one arm of the pair and not the other.
 
 ### 2.5 Cost
 
@@ -366,19 +419,23 @@ produced, so none of this rests on "the code is there".
 |---|---|---|
 | **yeast input standard** (150 bp DREAM window, 4 channels, no flank context, no shift) | `albench/yeast/standard.py` | the one place the constants live. A proposal cannot change it; a run that differs says so with a flag |
 | **yeast encoder**, vectorised | `albench/yeast/encoding.py` | asserted row-for-row identical to `data/yeast.py` and to the oracle's own encoder (`tests/test_yeast_standard.py`, 8 tests) |
-| **yeast corpus / validation / eval-panel loaders**, with label-stamp guards | `albench/yeast/data.py` | refuses a human pool, the superseded yeast oracle, and anything unstamped — **no `HP_ALLOW_UNSTAMPED` needed** |
-| **yeast student harness** | `albench/yeast/harness.py`, CLI `scripts/yeast/bench33_yeast.py` | writes the same `labels.npz` / `r*_menu_*.npz` / `_meta.json` layout the human harness does — but see §3.2(f) on `ar195_verify` |
-| **`--task yeast`** on the architecture loop | `albench/arch_search/arch_autoresearch.py` | routes training, validation and the eval panel through `albench/yeast`; refuses the human input standard and a missing `--val_cache` by name |
-| **yeast assets declared** | `albench/core/paths.py` | 8 of them; `albench doctor` now says something true about yeast |
-| **nested yeast corpora**, measured labels, CPU-only build | `scripts/yeast/build_yeast_corpus.py`, `outputs/yeast_corpus/` | `random` 30k→1M and `pair_GluGly` 30k→600k, nestedness asserted at build time |
-| **yeast validation set** | `outputs/yeast_corpus/val_dream20k.npz` (asset `yeast_val_cache`) | 20,000 DREAM val rows, measured labels, disjoint from every corpus and from the panel |
+| **yeast corpus / validation / eval-panel loaders**, with label-stamp guards | `albench/yeast/data.py` | refuses a human pool, the superseded yeast oracle, anything unstamped, and a validation set whose **column count** disagrees with the corpus — **no `HP_ALLOW_UNSTAMPED` needed** |
+| **yeast student harness**, single- and two-condition | `albench/yeast/harness.py`, CLI `scripts/yeast/bench33_yeast.py` | writes the same `labels.npz` / `r*_menu_*.npz` / `_meta.json` layout the human harness does; per-condition r, the contrast endpoint and the panel column are all in the meta |
+| **the contrast endpoint** `r2_diff x var(diff)` | `albench/core/contrast.py` | absolute recovered variance, not a ratio; computed by both harnesses and by the architecture loop |
+| **`--task yeast`** on the architecture loop | `albench/arch_search/arch_autoresearch.py` | routes training, validation and the eval panel through `albench/yeast`; takes `--n_out` and the validation set **from the pool**; refuses the human input standard, a human pool, and a column-count mismatch by name |
+| **yeast assets declared** | `albench/core/paths.py` | 9 of them; `albench doctor` now says something true about yeast |
+| **nested yeast corpora**, measured labels, CPU-only build | `scripts/yeast/build_yeast_corpus.py`, `outputs/yeast_corpus/` | `pair_GluGly` 30k→600k (**the default**, two columns, `deboer_measured`) and `random` 30k→1M (one column, `dream_measured`); nestedness asserted at build time |
+| **two-condition validation set** | `outputs/yeast_corpus/val_glugly20k.npz` (asset `yeast_pair_val_cache`) | **the default.** 20,000 glucose/glycerol rows, measured, tail-carved, 0 exact and 0 one-substitution overlaps |
+| **single-condition validation set** | `outputs/yeast_corpus/val_dream20k.npz` (asset `yeast_val_cache`) | 20,000 DREAM val rows, measured labels, disjoint from every corpus and from the panel |
+| **the split audit**, exact + one substitution, for panel **and** validation | `scripts/yeast/audit_split.py` | exits non-zero on any overlap, so it can sit in a build step rather than being read |
 | **yeast eval panel** | `albench.yeast.data.load_eval_panel`, from `data/yeast/eval_classes_v2.npz` | 8 DREAM test classes with measured labels — see §3.2(a) for what it does *not* contain |
 | yeast dataset loader, real plasmid context, 6-channel encoding | `data/yeast.py` | works; flank literals **verified against the raw DREAM file** (100% of 400,000 sampled rows) |
 | yeast DREAM-RNN oracle (10 folds) | `outputs/yeast_prod/fold_*_e12_prod/` (cluster) | works, r 0.9647 — see [§2.1](#21-the-oracle-is-dream-rnn-with-two-known-gaps-now-fixed) |
 | oracle loader dispatch | `experiments/exp1_1_scaling.py::_load_oracle(task="yeast", oracle_type="dream_rnn")` | works |
 | oracle training / folds / eval classes | `experiments/train_dream_rnn_oracle.py`, `scripts/build_yeast_folds.py`, `scripts/build_yeast_eval_classes.py`, `scripts/pipelines/yeast_oracle.sh` | works |
 | RC-augmentation regression test | `tests/test_yeast_rc_aug.py` | works |
-| yeast pool generation + labelling | `scripts/build_pool.py --task yeast --oracle dream_rnn` | works, **for 5 strategies only** (§3.2c) |
+| rebuilding the condition pair from GEO | `scripts/yeast/build_condition_pair.py` | exact inner join on the 150 bp window, with the duplicate count reported; the asset's `how_to_get` now names a script that exists |
+| yeast pool generation + labelling | `scripts/build_pool.py --task yeast --oracle dream_rnn` | works, **for 5 strategies only** (§3.2c); `--oracle-id` now follows `--task` instead of defaulting to the human oracle |
 | built yeast pools | `outputs/grid_pools/yeast_raw/*.npz` (cluster) | 5 strategies × 30k, generation seed 42, stamped `yeast_dream_rnn_ye43_10fold` |
 | condition-pair analysis | `scratchpad/nov25/{vz157_characterize,vd158_learn_difference,yp165_prep,yp165_train,yp165_report}.py` | works; produced [§2.2](#22-the-condition-pair-glucoseglycerol-not-complexdefined) |
 | size ladder on the condition pair | `scratchpad/nov25/yeast_ladder.py` | works; holds the **pair** out together, so the difference is not leaked |
@@ -427,23 +484,41 @@ do not exist, so no yeast ranking can be called yet. Measuring them is cheap and
 thing worth spending GPU on: replicate cells of one configuration, which §1.2 says you need as
 the denominator anyway.
 
-**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**
-Build a yeast pool without passing it and the pool claims to have been labelled by
-`oracle_v3`, the K562 oracle. The five pools on disk were built with it set correctly, and
-`albench/yeast/data.py` refuses a wrongly-stamped pool by name, so nothing silent gets
-through — but the default is a trap and the fix belongs in `build_pool.py`.
+~~**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**~~
+**Fixed 2026-12-24.** The stamp now follows `--task`: `oracle_v3` for k562,
+`yeast_dream_rnn_ye43_10fold` for yeast, and the chosen value is printed. The guard in
+`albench/yeast/data.py` and the default now say the same thing instead of contradicting each
+other. The five pools on disk were already correct.
 
-**(f) `ar195_verify.py` encodes the HUMAN standard and will flag a yeast cell.**
-The artefact *layout* is shared — a yeast meta carries `val_pearson`, `n_params`, `best_epoch`,
-`report`, `history`, `cap_hit`, plus `task` and `input_length` — so `ar195_truncation`,
-`ar195_axes` and `ar195_diversity` read yeast cells. `ar195_verify` does not: it asserts
-`wide`, `ctx_F/ctx_S == (20, 10)` and `seq_len == 240`, which are the human input standard and
-are deliberately false for yeast. Fixing it is a small edit (make the expected values a
-per-task table keyed on the `task` field the loop now stamps) and it has not been made.
-`scratchpad/dec24/yd203_check.py` is the yeast-side check in the meantime: it asserts
-`task=yeast`, `input_length=150`, that the eval sets are DREAM classes and not the 18 K562
-sets, that the validation stamp is a yeast label space, and that no prediction array is
-constant.
+~~**(f) `ar195_verify.py` encodes the HUMAN standard and will flag a yeast cell.**~~
+**Fixed 2026-12-24.** The expected values are now a per-task table keyed on the `task` field
+the loop stamps (`TASK_STANDARD`): human is `wide`, `ctx (20, 10)`, `seq_len 240`; yeast is
+not-wide, `flank_ctx/shift_max == -1`, `seq_len 150`, and a yeast cell that somehow acquired
+flank context now **fails**, because that would mean human plasmid attached to a yeast
+promoter. It also reports the contrast endpoint and fails a two-condition cell that never
+computed one. The artefact *layout* was always shared — a yeast meta carries `val_pearson`,
+`n_params`, `best_epoch`, `report`, `history`, `cap_hit`, plus `task` and `input_length` — so
+`ar195_truncation`, `ar195_axes` and `ar195_diversity` already read yeast cells.
+
+**(g) The loss is not standardised per condition, and §2.2 says it should be.**
+`var(glucose) ≈ 17.2`, `var(glycerol) ≈ 18.1`, `var(diff) ≈ 7.77`. An MSE averaged over
+outputs is dominated by the largest-spread output, and in `outputs/yl151` that was enough to
+leave a difference head at its initialisation — positive `r_diff`, **negative** variance
+explained. The two columns here have nearly equal variance, so the imbalance is milder than
+the level-vs-difference case that produced yl151, and nothing has yet measured whether
+standardising moves the contrast on this pair. **The instrument to measure it with now
+exists**: `val_contrast` carries both `r2_from_corr` and `r2_explained` plus the calibration
+`slope`, and a head that ranks right and scales wrong shows up as a slope away from 1. Do
+this before a real two-condition wave, not after.
+
+**(h) Selection is still on the mean per-condition r, not on the contrast.**
+The architecture loop picks the best epoch and ranks designs on validation Pearson averaged
+over the conditions; `val_contrast_recovered` is computed, printed and stamped, but it does
+not drive selection. That is a deliberate hold rather than an oversight — changing the
+objective a search optimises is not a thing to do in the same change that makes the objective
+measurable — but it means a wave run today finds models that are good at *levels* and reports
+how good they happen to be at the *difference*. Decide this before the first real wave;
+§4.1 step 0.
 
 ### 3.3 What was actually run, and what it produced
 
@@ -532,6 +607,12 @@ constant or non-finite prediction array.
 
 Steps 1-3 of the original list are **done** (§3.1), so the order of work is now short:
 
+0. **Decide what the search selects on**, before you spend a GPU-month optimising the other
+   thing. The loop currently ranks designs on the mean per-condition validation r and
+   *reports* the contrast (§3.2h); if the deliverable is the contrast, that is the number to
+   rank on, and it is one line in `arch_autoresearch.py`. While you are there, §3.2(g): the
+   loss is not standardised per condition, and `val_contrast`'s `slope` and `r2_explained`
+   now make it cheap to find out whether that costs anything on this pair.
 1. **Measure the yeast noise floor first.** Replicate cells of one configuration — same shape,
    same corpus, different seed. §1.2 says you need them as the denominator anyway, and §5.3's
    human numbers do not transfer. Without them no yeast difference can be called.
@@ -558,8 +639,7 @@ slice) to produce §3.3, with the sizes a real wave wants:
 ```bash
 .venv/bin/python -m albench.arch_search.arch_autoresearch \
   --task yeast \                                      # NOT optional: the default is human K562
-  --reservoir_cache outputs/yeast_corpus/random_d600000.npz \
-  --val_cache outputs/yeast_corpus/val_dream20k.npz \  # MANDATORY; the loop refuses without it
+  --reservoir_cache outputs/yeast_corpus/pair_GluGly_d600000.npz \   # 2 columns -> 2 outputs
   --D 600000 --out_dir <out> \
   --rounds 12 --per_round 4 \
   --max_params 4000000 \                              # lighter students are the priority (§1.4)
@@ -567,25 +647,34 @@ slice) to produce §3.3, with the sizes a real wave wants:
   --requeue --resume                                   # survive slow_nice preemption
 ```
 
-For the two-condition arm, swap the corpus for `outputs/yeast_corpus/pair_GluGly_d600000.npz`
-and add `--n_out 2`.
+For a single-condition arm — pretraining, or a comparison with the published DREAM challenge
+— swap the corpus for `outputs/yeast_corpus/random_d600000.npz`. Nothing else changes.
 
-Three things the yeast path does that are worth knowing before you hit them:
+Four things the yeast path does that are worth knowing before you hit them:
 
-- It **refuses to start** without `--val_cache`, and with `--flank_ctx`/`--shift_max`. Those
-  flags are the human input standard (20 real plasmid bases each side of a 200-bp insert); the
-  yeast construct has 223 real bases in total. See `albench/yeast/standard.py`.
-- It **checks the label stamp** itself. A yeast corpus carries `dream_measured` or
-  `yeast_dream_rnn_ye43_10fold`; a human `oracle_v3` pool is refused by name. You do **not**
-  need `HP_ALLOW_UNSTAMPED` — the human guard is not on this path at all.
-- `task` and `input_length` are **stamped into every model's meta**, so which organism's data
-  path produced a number is answerable from the artefact rather than from the launcher.
+- **The pool decides the shape, and everything else follows it.** `--n_out` defaults to the
+  corpus's label-column count, and with no `--val_cache` the loop takes the yeast validation
+  asset with the same column count (`val_glugly20k.npz` for two, `val_dream20k.npz` for one).
+  It prints which one it took. It never falls back to the human chr19/21/X default. Pass a
+  mismatched pair, in either direction, and it is refused by name before a GPU is touched —
+  that guard exists because a 2-column run once validated against a 1-column cache and every
+  model died mid-training on a broadcast error whose message named only the set's size.
+- It **refuses to start** with `--flank_ctx`/`--shift_max`. Those are the human input standard
+  (20 real plasmid bases each side of a 200-bp insert); the yeast construct has 223 real bases
+  in total. See `albench/yeast/standard.py`.
+- It **checks the label stamp** itself. A yeast corpus carries `deboer_measured`,
+  `dream_measured` or `yeast_dream_rnn_ye43_10fold`; a human `oracle_v3` pool is refused by
+  name. You do **not** need `HP_ALLOW_UNSTAMPED` — the human guard is not on this path at all.
+- `task`, `input_length`, `n_out`, `test_scored_column` and `val_contrast_recovered` are
+  **stamped into every model's meta**, so which organism, how many conditions, which column
+  the panel scored and how much contrast was recovered are all answerable from the artefact
+  rather than from the launcher.
 
-`--n_out 2` makes the loop score the **r of the difference** as well as each column, and tells the
-proposer so. The pool decides how many label columns there are; `--n_out` only has to agree, and a
-mismatch is caught up front rather than as a shape error 20 GPU-minutes into training. The
-validation set is checked for the same column count — that check exists because a 2-column run once
-validated against a 1-column cache and every model died mid-training on a broadcast error.
+A two-condition run scores **the mean r over conditions, the r of their difference, and the
+absolute recovered contrast `r2_diff x var(diff)`**, and the proposer is told so. The
+difference has far less variance than either column, so it is not recoverable from the two
+column rs and has to be computed in the loop or not at all. Selection is still on the mean
+column r — see §3.2(h), which is a decision to make before the first real wave.
 
 The proposer is a CLI and **a compute node does not have it on PATH**. Without the block below
 every round reports `FileNotFoundError: 'claude'`, is skipped, and leaves no file behind — the
@@ -605,15 +694,28 @@ Useful environment switches (all read back by `ar195_verify.py`): `AL_RC_MODE`, 
 To train a reference student, or any architecture file defining a `Net`, on a yeast corpus:
 
 ```bash
+# the default: glucose/glycerol, two outputs, the matching validation set
 .venv/bin/python scripts/yeast/bench33_yeast.py \
-  --D 600000 --arch dream_rnn --cfg e150 --seeds 0=123456,1=654321 \
-  --corpus outputs/yeast_corpus/random_d600000.npz \
-  --val outputs/yeast_corpus/val_dream20k.npz
+  --D 600000 --arch dream_rnn --cfg e150 --seeds 0=123456,1=654321
+
+# single condition, still supported
+.venv/bin/python scripts/yeast/bench33_yeast.py \
+  --D 600000 --arch dream_rnn --cfg e150 --seeds 0=123456 --family random
 ```
 
-`--arch` takes `dream_rnn`, `dream_attn`, `legnet` or a path to a file defining `Net`. It
-writes the same artefacts the loop does, so `ar195_*` read both. It refuses to run if the
-corpus contains any eval-panel sequence.
+`--arch` takes `dream_rnn`, `dream_attn`, `legnet` or a path to a file defining `Net`. All
+three reference architectures take `n_out` and are built with the corpus's column count; a
+`Net` from elsewhere that returns the wrong width fails on a two-row forward pass *before*
+the optimiser exists, in a message naming both shapes. (Until 2026-12-24 all three had
+`nn.Linear(..., 1)` hard-coded, so a two-condition run died on `shape '[512, 2]' is invalid
+for input of size 512` on its first batch, and `dream_attn`'s positional embedding was fixed
+at the human 240 so it could not run on yeast at all.)
+
+`--family` picks the corpus family inside the `yeast_corpus` asset when `--corpus` is not
+given; it defaults to `pair_GluGly`. `--val` defaults to the validation asset matching the
+corpus's column count, and a mismatched one passed explicitly is refused. It writes the same
+artefacts the loop does, so `ar195_*` read both, and it refuses to run if the corpus contains
+any eval-panel sequence.
 
 ### 4.3 Analysis, in the order it should be run
 
@@ -628,10 +730,23 @@ A=scratchpad/dec23
 Run them in that order. `ar195_axes` and `ar195_diversity` are meaningless until `ar195_verify`
 says the cells are what the launcher claimed, and `ar195_truncation` says which ones converged.
 
-**On a yeast cell, `ar195_verify` will flag `wide` / `ctx_F` / `seq_len` — see §3.2(f).** Those
-checks are the human input standard and are deliberately false for yeast; the other three
-tools read yeast cells unchanged. Until `ar195_verify` is taught the `task` field, use
-`scratchpad/dec24/yd203_check.py` for the yeast-side assertions.
+`ar195_verify` reads the input standard **per task** off the cell's own `task` field, so it
+checks the human standard on a human cell and the yeast one (not wide, `flank_ctx/shift_max`
+both −1, `seq_len 150`) on a yeast cell. It also reports the contrast endpoint and fails a
+two-condition cell that never computed one. All four tools read yeast cells unchanged.
+
+Two yeast-specific artefact checks, which read the arrays rather than the metas:
+
+```bash
+.venv/bin/python scratchpad/dec24/yd207_check.py '<out>/cell_*' --n_out 2
+```
+
+asserts `task=yeast` and `input_length=150`, requires each meta's `n_out` to equal the
+validation column count read out of `labels.npz`, **recomputes** the per-condition r and
+`r2_diff x var(diff)` from the prediction arrays and checks the meta's own figure against
+that recomputation, confirms the eval classes are the DREAM panel and not the 18 K562 sets,
+and refuses a constant prediction array. `scratchpad/dec24/yd203_check.py` is its
+single-condition predecessor and ravels, so do not point it at a two-output cell.
 
 ### 4.4 Done, for Track A
 
@@ -984,16 +1099,28 @@ Tool: `scratchpad/dec24/yd201_glu_identity.py`.
 `outputs/yeast_corpus/`, the `yeast_corpus` asset:
 
 ```
-random_d{30000,100000,300000,600000,1000000}.npz   one condition, DREAM train.txt
-pair_GluGly_d{30000,100000,300000,600000}.npz      two conditions, de Boer Glu/Gly
-val_dream20k.npz                                   20,000 rows, the --val_cache (yeast_val_cache)
+pair_GluGly_d{30000,100000,300000,600000}.npz   THE DEFAULT. (D, 2) labels, de Boer Glu/Gly,
+                                                stamped `deboer_measured`
+val_glugly20k.npz                               THE DEFAULT validation set. (20000, 2),
+                                                asset `yeast_pair_val_cache`
+random_d{30000,100000,300000,600000,1000000}.npz  one condition, DREAM train.txt,
+                                                stamped `dream_measured`
+val_dream20k.npz                                single-condition validation, asset
+                                                `yeast_val_cache`
 ```
 
 Every size is a prefix of the next and that is asserted at build time, not assumed. All of
-them are deduplicated and exclude the eval panel and the validation rows by sequence, after
+them are deduplicated and exclude the eval panel and every validation set by sequence, after
 the 150 bp normalisation. Ceiling available for a larger rung: **6,065,325** unique usable
-`random` rows and **1,013,117** `pair_GluGly` rows. Rebuild or extend with
-`scripts/yeast/build_yeast_corpus.py`.
+`random` rows, and **991,117** `pair_GluGly` rows after the 22,000-row validation carve (of
+1,013,117 unique). Rebuild or extend with `scripts/yeast/build_yeast_corpus.py`; rebuilding
+the pair is deterministic — the 2026-12-24 rebuild produced row-for-row and label-for-label
+identical corpora at all four sizes, with only the stamp changed.
+
+The two condition columns, measured on `pair_GluGly_d600000`: glucose mean 9.361 sd 4.142,
+glycerol mean 9.775 sd 4.257, r(columns) **0.7802**, `var(diff)` **7.766**. On
+`val_glugly20k`: r(columns) 0.7863, `var(diff)` 7.541. That `var(diff)` is the ceiling the
+contrast endpoint is a fraction of.
 
 **Generated reservoirs with oracle labels**, `outputs/grid_pools/yeast_raw/` — 5 files, 30k
 each, generation seed 42, stamped `yeast_dream_rnn_ye43_10fold`:
@@ -1001,11 +1128,21 @@ each, generation seed 42, stamped `yeast_dream_rnn_ye43_10fold`:
 Two shapes coexist in there and both are handled: the `random*` pools store the full 150 bp
 window, the `motif*` pools store bare 80-mers.
 
-**Two label spaces, both stamped.** `dream_measured` is the real MAUDE/FACS measurement;
-`yeast_dream_rnn_ye43_10fold` is the oracle's prediction. `albench/yeast/data.py` accepts both
-by name and refuses anything else — including a human `oracle_v3` pool, and including the
-superseded 6-fold yeast oracle. **You do not need `HP_ALLOW_UNSTAMPED` for yeast**; the human
-loader's guard is not on the yeast path at all.
+**Three label spaces, all stamped.** `deboer_measured` is the de Boer 2020 two-condition
+measurement (GEO GSE104878); `dream_measured` is the DREAM 2022 single-condition MAUDE
+measurement (Zenodo 10633252); `yeast_dream_rnn_ye43_10fold` is the oracle's prediction.
+`albench/yeast/data.py` accepts all three by name and refuses anything else — including a
+human `oracle_v3` pool, and including the superseded 6-fold yeast oracle. **You do not need
+`HP_ALLOW_UNSTAMPED` for yeast**; the human loader's guard is not on the yeast path at all.
+
+> **Corrected 2026-12-24.** The `pair_GluGly_*` corpora were stamped `dream_measured`, which
+> names the Zenodo DREAM release. They are de Boer, GEO GSE104878 — a different library,
+> measured in two carbon sources, five years earlier. The labels were always right; the
+> record of where they came from was not, and in this repo that record is what a later
+> reader uses to decide whether two corpora are comparable at all. They were **rebuilt**, not
+> re-stamped: the build is deterministic and the rows came out identical, which is itself the
+> evidence that only the provenance changed. If you hold a copy of a `pair_GluGly_*` file
+> stamped `dream_measured`, it is pre-correction; the rows are fine, the stamp is not.
 
 ### 6.5 How the attribution was established
 
@@ -1058,7 +1195,7 @@ Tool: `scratchpad/dec24/yd200_provenance.py`; output
 ```bash
 cd /grid/wsbs/home_norepl/christen/ALBench-S2F     # or your own clone
 
-# which data assets exist, and how to get the ones that do not (8 of them are yeast)
+# which data assets exist, and how to get the ones that do not (9 of them are yeast)
 albench doctor
 
 # every strategy and every tunable parameter
@@ -1068,8 +1205,15 @@ albench list --kind acquisition
 # does anything run at all? (needs no data)
 albench generate --strategy random --n 1000 --out /tmp/x.npz
 
-# the yeast path, end to end, on one MIG slice: refusals, student, loop, artefact check
-sbatch scratchpad/dec24/yd203_yeast_smoke.sbatch
+# the yeast path, end to end, on one MIG slice: six refusals, the two-condition student on
+# its defaults, the single-condition control, a --task yeast architecture cell with neither
+# --n_out nor --val_cache given, and both artefact checks
+sbatch scratchpad/dec24/yd207_two_condition.sbatch
+
+# rebuild the corpora and the two validation sets, and audit the split (CPU, no oracle)
+python scripts/yeast/build_yeast_corpus.py --what pair   # the default, + val_glugly20k
+python scripts/yeast/build_yeast_corpus.py --what pool   # the single-condition family
+python scripts/yeast/audit_split.py --corpus <corpus.npz> --val <val.npz>   # exits non-zero on a leak
 
 # tests (tests/test_yeast_standard.py is the yeast encoder against data/yeast.py)
 pytest tests/ -q
@@ -1158,12 +1302,21 @@ docs/TUNED_LEGNET.md               the published MPRA-LegNet reference recipe pe
 docs/frontier_session_brief.md     the full project brief, incl. the yeast plan (Oct 22 snapshot)
 
 albench/yeast/                     THE YEAST PACKAGE -- start here
-  standard.py                      the yeast input standard; DO NOT EDIT in passing
+  standard.py                      the yeast input standard, the condition pair, the label
+                                   stamps, and which column the eval panel scores; DO NOT
+                                   EDIT in passing
   encoding.py                      vectorised 150-bp window + one-hot, oracle-identical
-  data.py                          corpus / validation / eval-panel loaders + label-stamp guards
-  harness.py                       train one yeast student, write bench33-layout artefacts
+  data.py                          corpus / validation / eval-panel loaders, label-stamp
+                                   guards, and the column-count agreement between corpus and
+                                   validation set
+  harness.py                       train one yeast student (1 or 2 conditions), write
+                                   bench33-layout artefacts
+albench/core/contrast.py           the contrast endpoint r2_diff x var(diff), shared by both
+                                   harnesses and the architecture loop
 scripts/yeast/
-  build_yeast_corpus.py            nested corpora + validation set from measurements (CPU)
+  build_yeast_corpus.py            nested corpora + BOTH validation sets from measurements (CPU)
+  build_condition_pair.py          join two GEO carbon-source files into pair_*.tsv
+  audit_split.py                   exact + one-substitution leakage audit; exits non-zero
   bench33_yeast.py                 the yeast student harness CLI
 evoloop_search/                    THE SECOND LOOP (§4.5) -- our adapter, not a copy of evoloop
   README.md                        provenance, licence, install, setup, and what it will not do
@@ -1171,8 +1324,10 @@ evoloop_search/                    THE SECOND LOOP (§4.5) -- our adapter, not a
   yeast/{task.md,brief.yaml,base/model.py,adapter/run.py}    the yeast search folder
   k562/{task.md,brief.yaml,base/model.py,adapter/run.py}     the human sibling
 tests/test_yeast_standard.py       the encoder, asserted against data/yeast.py and the oracle
+tests/test_yeast_two_condition.py  the column-count refusals, the multi-condition r, and that
+                                   the contrast endpoint is absolute rather than a ratio
 
-albench/core/paths.py              asset table, now including 8 yeast assets
+albench/core/paths.py              asset table, now including 9 yeast assets
 albench/core/registry.py           strategy table: name -> factory, adapter, parameters
 albench/core/time_budget.py        per-model wall cap, scaled with D and GPU (§1.5); HUMAN constants
 albench/core/holdouts.py           chromosome holdouts
@@ -1202,8 +1357,11 @@ scratchpad/dec24/                  the Dec-24 yeast unblocking work
   yd200_provenance.py              GEO identity of the condition files (§6.5)
   yd201_glu_identity.py            Vaishnav "Glu" vs ours (§6.3)
   yd202_build_corpus.sbatch        the corpus build that produced outputs/yeast_corpus
-  yd203_yeast_smoke.sbatch         the end-to-end yeast run (§3.3)
-  yd203_check.py                   reads the artefacts and refuses to accept their existence
+  yd203_yeast_smoke.sbatch         the end-to-end SINGLE-condition yeast run (§3.3)
+  yd203_check.py                   its artefact check -- ravels, so single-condition only
+  yd207_two_condition.sbatch       the end-to-end TWO-condition verification (§3.4)
+  yd207_check.py                   reads the condition count out of labels.npz, recomputes the
+                                   contrast from the arrays, and checks the meta against it
   ev210_evoloop_package_check.sbatch   the evoloop scaffold from a clean checkout, on CPU (§4.5)
   ev210_cost_summary.py            what our agent-backed evoloop searches really cost (§4.5)
 scratchpad/dec23/ar195_{verify,axes,diversity,truncation}.py   the analysis tools of §1
@@ -1232,7 +1390,16 @@ The handoff has succeeded when, without asking us anything:
    path on it.~~ **Done** — `--task yeast`, with all three refusals exercised and a scored
    model out the other end.
 4. ~~The split is fixed, documented and checked for leakage.~~ **Done** — §2.4: random split
-   under seed 42, 0 exact and 0 one-substitution overlaps at 600k and 1M.
+   under seed 42, 0 exact and 0 one-substitution overlaps at 600k and 1M, for the
+   single-condition corpus, the two-condition corpus, and the cross-source case the
+   construction does not cover. The audit exits non-zero, so it can sit in a build step.
+4b. ~~The default is the setting the experiments run in, and the contrast objective is
+   selectable.~~ **Done** — §3.4. The default corpus is glucose/glycerol, a two-condition
+   validation set exists (`yeast_pair_val_cache`), the two condition counts refuse each other
+   by name in both directions, and `r2_diff x var(diff)` is computed and stamped by both
+   harnesses and the loop. **What is NOT done**: the search still *selects* on the mean
+   per-condition r (§3.2h), and the loss is not standardised per condition (§3.2g). Both are
+   decisions to take before the first real wave, not after it.
 5. A corpus-axis result exists for yeast, reported against a replicate floor, above a stated
    quality floor, with `cap_hit` false for the models in it. **Open.** Needs the yeast noise
    floor (§3.2d) and the re-measured time budget (§3.2b) first.

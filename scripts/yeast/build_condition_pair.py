@@ -14,6 +14,8 @@ that is glucose then glycerol -- `albench.yeast.standard.CONDITIONS`.
     python scripts/yeast/build_condition_pair.py \\
         --a .../Glu.txt.gz --b .../Gly.txt.gz --out .../pair_GluGly.tsv
 
+`--b` is the side held in memory, so pass the smaller file there.
+
 THREE THINGS THAT ARE NOT OBVIOUS, each measured rather than assumed.
 
 *The join must be exact.* The two libraries were briefed as disjoint random draws. A
@@ -21,16 +23,22 @@ THREE THINGS THAT ARE NOT OBVIOUS, each measured rather than assumed.
 implies millions, so a sampled or approximate join silently drops most of the overlap -- and
 the overlap is the entire dataset here.
 
-*Identity is the 150 bp window, not the raw row.* About 20% of the de Boer rows carry a
-variable region of 107-109 bp rather than 110, and two rows that differ only outside the
-80 bp variable region are the same input to a student. `--key window` (the default) joins on
-the normalised window; `--key raw` joins on the raw string and is kept only to reproduce a
-file built before this script existed.
+*Identity is the normalised VARIABLE REGION, not the raw row.* About 20% of the de Boer rows
+carry a variable region of 107-109 bp rather than 110, and two rows that differ only outside
+the 80 bp window are the same input to a student. The variable region determines the 150 bp
+window, so keying on it is the same identity and uses half the memory. `--key raw` joins on
+the raw string and is kept only to reproduce a file built before this script existed.
 
 *Duplicates exist on both sides.* A sequence measured twice in one condition would otherwise
 multiply out in the join. Rows after the first for a given key are dropped, and the count is
 reported -- not silently averaged, because averaging two rows that disagree hides the
 disagreement.
+
+MEMORY. The smaller file is held in a dict and the larger one is STREAMED past it, because
+the larger file does not fit: `Glu.txt.gz` is 926 MB compressed and tens of millions of rows.
+Expect roughly 3-5 GB of resident memory for the glycerol side; ask a job for 32 GB and it
+will not be close. The output is written as the stream is read, so the join size does not add
+to it.
 """
 
 from __future__ import annotations
@@ -43,37 +51,42 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from albench.yeast.encoding import dream_window  # noqa: E402
+from albench.yeast.encoding import variable_region  # noqa: E402
 
 
 def _open(p: Path):
     return gzip.open(p, "rt") if p.suffix == ".gz" else open(p)
 
 
-def read_condition(path: Path, key: str, limit: int | None = None) -> dict[str, tuple[str, str]]:
-    """key -> (raw sequence, value as written). First row per key wins."""
-    out: dict[str, tuple[str, str]] = {}
-    dupes = bad = 0
+def _rows(path: Path, key: str, limit: int | None = None):
+    """Yield (key, raw sequence, value as written) for each parsable row."""
+    n = 0
     with _open(path) as fh:
         for line in fh:
             parts = line.rstrip("\n").split("\t")
             if len(parts) < 2 or not parts[0]:
-                bad += 1
                 continue
             raw = parts[0].strip().upper()
             try:
                 float(parts[1])
             except ValueError:
-                bad += 1
                 continue
-            k = raw if key == "raw" else dream_window([raw])[0]
-            if k in out:
-                dupes += 1
-                continue
-            out[k] = (raw, parts[1])
-            if limit and len(out) >= limit:
-                break
-    print(f"  {path.name}: {len(out):,} unique keys, {dupes:,} duplicate rows, {bad:,} unparsed")
+            yield (raw if key == "raw" else variable_region([raw])[0]), raw, parts[1]
+            n += 1
+            if limit and n >= limit:
+                return
+
+
+def index_condition(path: Path, key: str, limit: int | None = None) -> dict[str, str]:
+    """key -> value as written, first row per key. The side held in memory."""
+    out: dict[str, str] = {}
+    dupes = 0
+    for k, _raw, v in _rows(path, key, limit):
+        if k in out:
+            dupes += 1
+            continue
+        out[k] = v
+    print(f"  {path.name}: {len(out):,} unique keys, {dupes:,} duplicate rows (first kept)")
     return out
 
 
@@ -84,38 +97,53 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--key",
-        default="window",
-        choices=["window", "raw"],
-        help="what counts as the same sequence. 'window' is the 150 bp student input and is "
-        "the right answer; 'raw' reproduces a file joined on the raw row.",
+        default="variable",
+        choices=["variable", "raw"],
+        help="what counts as the same sequence. 'variable' is the normalised 80 bp variable "
+        "region, which determines the 150 bp student input and is the right answer; 'raw' "
+        "joins on the raw row and is kept only to reproduce an older file.",
     )
     ap.add_argument("--limit", type=int, default=0, help="read at most N rows per file (0 = all)")
     a = ap.parse_args()
 
     pa, pb = Path(a.a), Path(a.b)
     limit = a.limit or None
-    print(f"reading {pa}")
-    A = read_condition(pa, a.key, limit)
-    print(f"reading {pb}")
-    B = read_condition(pb, a.key, limit)
-
-    keys = [k for k in A if k in B]
-    print(f"  inner join on {a.key}: {len(keys):,} sequences measured in both conditions")
-    if not keys:
-        raise SystemExit(
-            "the two files share no sequence. Check they are the same library (pTpA) and "
-            "that --key is not 'raw' for files whose rows differ outside the variable region."
-        )
+    # The SECOND file is the one held in memory, so pass the smaller one as --b. The glucose
+    # file is 926 MB compressed and does not fit in any sensible job.
+    print(f"indexing {pb} (held in memory)")
+    B = index_condition(pb, a.key, limit)
+    if not B:
+        raise SystemExit(f"{pb} yielded no parsable rows")
 
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(out.suffix + ".tmp")
+    print(f"streaming {pa} past it")
+    seen: set[str] = set()
+    n = dupes = 0
     with open(tmp, "w") as fh:
-        for k in keys:
-            raw, va = A[k]
-            fh.write(f"{raw}\t{va}\t{B[k][1]}\n")
+        for k, raw, va in _rows(pa, a.key, limit):
+            vb = B.get(k)
+            if vb is None:
+                continue
+            if k in seen:
+                dupes += 1
+                continue
+            seen.add(k)
+            fh.write(f"{raw}\t{va}\t{vb}\n")
+            n += 1
+    if not n:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(
+            "the two files share no sequence. Check they are the same library (pTpA) and "
+            "that --key is not 'raw' for files whose rows differ outside the variable region."
+        )
     tmp.replace(out)
-    print(f"wrote {out}  {len(keys):,} rows  (sequence, {pa.stem}, {pb.stem})")
+    print(
+        f"wrote {out}  {n:,} rows measured in both conditions "
+        f"({dupes:,} duplicate keys on the streamed side dropped)  "
+        f"columns: sequence, {pa.stem}, {pb.stem}"
+    )
     return 0
 
 
