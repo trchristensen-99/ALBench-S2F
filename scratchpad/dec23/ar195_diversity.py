@@ -44,8 +44,21 @@ def pear(a, b) -> float:
     return float(np.corrcoef(a[f], b[f])[0, 1])
 
 
+# A QUALITY FLOOR, because residual decorrelation is not the same thing as complementarity.
+# An unconverged or simply bad model has large, idiosyncratic residuals and will correlate
+# weakly with everything -- it looks maximally complementary and adds nothing to an ensemble
+# but noise. The repo has already paid for this lesson once ("stop rewarding models for being
+# wrong differently"). Passing --min_r restricts the comparison to models that are actually
+# competent, and the headline should be read at a floor, not over everything.
+MIN_R = 0.0
+argv = [a for a in sys.argv[1:]]
+if "--min_r" in argv:
+    k = argv.index("--min_r")
+    MIN_R = float(argv[k + 1])
+    del argv[k : k + 2]
+
 dirs: list[Path] = []
-for pat in sys.argv[1:]:
+for pat in argv:
     dirs += [Path(p) for p in sorted(glob.glob(pat)) if Path(p).is_dir()]
 if not dirs:
     sys.exit("no cell directories matched")
@@ -66,7 +79,7 @@ for d in dirs:
             vp = np.asarray(np.load(mp, allow_pickle=True)["val_pred"], np.float64)
         except Exception:
             continue
-        if meta.get("val_pearson") is None:
+        if meta.get("val_pearson") is None or float(meta["val_pearson"]) < MIN_R:
             continue
         if vp.ndim == 1:
             vp = vp[:, None]
@@ -84,7 +97,7 @@ for d in dirs:
             }
         )
 
-print(f"{len(models)} scored models across {len(dirs)} cells\n")
+print(f"{len(models)} scored models across {len(dirs)} cells (val_r floor {MIN_R:.4f})\n")
 by_cell: dict[str, list[dict]] = {}
 for m in models:
     by_cell.setdefault(m["cell"], []).append(m)

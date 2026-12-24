@@ -31,6 +31,14 @@ ap.add_argument("--elites", type=int)
 ap.add_argument("--n_out", type=int, default=2)
 ap.add_argument("--flank_ctx", type=int)
 ap.add_argument("--shift_max", type=int)
+ap.add_argument(
+    "--logs",
+    default="",
+    help="glob of the wave's slurm logs. Only the proposer can be audited from logs rather "
+    "than artefacts: a round whose LLM call fails is PRINTED and then skipped, leaving no "
+    "file behind, so a cell drained by a session limit finishes early with exit 0 and looks "
+    "exactly like a cell that finished.",
+)
 a = ap.parse_args()
 
 # The standard is read from the module, so this check fails if a launcher ever drifts from it
@@ -95,6 +103,11 @@ for d in dirs:
     for k, want in (("rounds", a.rounds), ("per_round", a.per_round), ("elites", a.elites)):
         if want is not None and g.get(k) != want:
             bad.append(f"{k}={g.get(k)!r} wanted {want} (the AR_PER/AR_ROUNDS clobber)")
+    # slow_nice is preemptible. Without --resume a preemption does not cost the model in
+    # flight, it costs the whole cell: the loop restarts at round 0 in a directory that
+    # already holds models, and the requeue trap would faithfully do that forever.
+    if not g.get("resume"):
+        bad.append("resume=False -- a preemption restarts this cell from round 0")
 
     metas = []
     for m in sorted(d.glob("*_meta.json")):

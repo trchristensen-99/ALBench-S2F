@@ -110,6 +110,71 @@ case "$i" in
   11) TAG=w1x8_noprior;    ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=minimal;    CTXF="$CTX_SIZE" ;;
   20) TAG=a_w2x3;          ROUNDS=2; PER=3; ELITES=0; LOCAL=0.25:0.60; STYLE=explore;         GUID=open;       CTXF="$CTX_FULL" ;;
   21) TAG=a_w3x2;          ROUNDS=3; PER=2; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  # ---------------------------------------------------------------------------------------
+  # SECOND WAVE (indices 30+). Rows 0-21 above are UNTOUCHED: cells from the first wave are
+  # still running and some will requeue into this same file, so changing a row would hand a
+  # resumed cell a different configuration than the one that wrote its config.json.
+  #
+  # 30-35: REPLICATES. The first wave had one replicate at each end of the width ladder; this
+  # takes the ends to four and gives the middle rungs a second. This is the denominator for
+  # the whole experiment -- the previous study found residual r 0.7132 within a cell against
+  # 0.7064 between cells, so a between-cell difference is uninterpretable without a
+  # well-estimated within-cell spread, and two cells give a range rather than a spread.
+  30) TAG=w1x8_rep3;       ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  31) TAG=w1x8_rep4;       ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  32) TAG=w8x1_rep3;       ROUNDS=8; PER=1; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  33) TAG=w8x1_rep4;       ROUNDS=8; PER=1; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  34) TAG=w2x4_rep2;       ROUNDS=2; PER=4; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  35) TAG=w4x2_rep2;       ROUNDS=4; PER=2; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  # 40-46: the WIDE family, a SECOND fixed model count of 12. Width is the only axis that has
+  # ever produced measurably different architectures here, and the cell that did it was
+  # shape_r2x12 -- twelve proposals in a round, which a budget of 8 cannot reach. Model count
+  # is held fixed WITHIN this family at 12; it is NOT comparable with the 8-model family
+  # above, and the `f12` in every tag is there so no one accidentally pools them.
+  # These are also the cheapest cells in PROPOSER calls (one round = one call), which is the
+  # binding constraint for an unattended wave.
+  40) TAG=f12_w1x12;       ROUNDS=1; PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;        GUID=none;       CTXF="$CTX_FULL" ;;
+  41) TAG=f12_w2x6;        ROUNDS=2; PER=6;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;        GUID=none;       CTXF="$CTX_FULL" ;;
+  45) TAG=f12_w1x12_rep2;  ROUNDS=1; PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;        GUID=none;       CTXF="$CTX_FULL" ;;
+  46) TAG=f12_w2x6_rep2;   ROUNDS=2; PER=6;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;        GUID=none;       CTXF="$CTX_FULL" ;;
+  # 50-53: the non-width axes get the replicate they lacked, and two of them are crossed with
+  # MAX width. 53 is the sharpest control in the wave: at 1x8 there is no history in round 0,
+  # so --elites is structurally inert and w1x8_el0 must match w1x8 in expectation. If it does
+  # not, the gap is re-run noise and every elites comparison in this study is measuring that.
+  50) TAG=w4x2_ensaware_rep2; ROUNDS=4; PER=2; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;      GUID=known_good; CTXF="$CTX_FULL"
+      EXTRA+=(--ensemble_aware --phase_split 2) ;;
+  51) TAG=w4x2_noprior_rep2;  ROUNDS=4; PER=2; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;      GUID=minimal;    CTXF="$CTX_SIZE" ;;
+  52) TAG=w1x8_explore;    ROUNDS=1; PER=8; ELITES=2; LOCAL=0.25:0.60; STYLE=explore;         GUID=open;       CTXF="$CTX_FULL" ;;
+  53) TAG=w1x8_el0;        ROUNDS=1; PER=8; ELITES=0; LOCAL=0.25:0.60; STYLE=reflect;         GUID=none;       CTXF="$CTX_FULL" ;;
+  # ---------------------------------------------------------------------------------------
+  # THIRD WAVE (indices 60+). Rows above are again untouched, for the same reason: cells from
+  # waves one and two are still running and requeue into this file.
+  #
+  # 60-67 COMPLETE THE 12-MODEL WIDTH LADDER. The 8-model family's widest reachable round is
+  # 8; the cell that actually produced complementary architectures in the previous study was
+  # shape_r2x12. Wave two opened this family at its wide end (1x12, 2x6) and these fill the
+  # rungs between that and the deep end, so the ladder spans 1x12 ... 12x1 at a model count
+  # held fixed at 12 THROUGHOUT. Still not comparable with the 8-model family: the `f12`
+  # prefix is the guard against pooling them.
+  60) TAG=f12_w3x4;        ROUNDS=3;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  61) TAG=f12_w4x3;        ROUNDS=4;  PER=3;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  62) TAG=f12_w6x2;        ROUNDS=6;  PER=2;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  63) TAG=f12_w12x1;       ROUNDS=12; PER=1;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  64) TAG=f12_w1x12_rep3;  ROUNDS=1;  PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  65) TAG=f12_w2x6_rep3;   ROUNDS=2;  PER=6;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  66) TAG=f12_w3x4_rep2;   ROUNDS=3;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  # 68-69: a fifth replicate at each end of the 8-model ladder. The within-cell spread is the
+  # denominator for every between-cell claim this wave will make, and it is the one quantity
+  # that only more replicates can buy.
+  68) TAG=w1x8_rep5;       ROUNDS=1;  PER=8;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  69) TAG=w8x1_rep5;       ROUNDS=8;  PER=1;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=none;       CTXF="$CTX_FULL" ;;
+  # 70-73: the prior and framing axes crossed with width, which wave two only sampled at the
+  # 1x8 and 4x2 rungs. If the prior matters more at one width than another, that interaction
+  # is the only thing in this study that would beat width on its own.
+  70) TAG=f12_w1x12_noprior; ROUNDS=1; PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;      GUID=minimal;    CTXF="$CTX_SIZE" ;;
+  71) TAG=f12_w1x12_explore; ROUNDS=1; PER=12; ELITES=2; LOCAL=0.25:0.60; STYLE=explore;      GUID=open;       CTXF="$CTX_FULL" ;;
+  72) TAG=w2x4_explore;    ROUNDS=2;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=explore;       GUID=open;       CTXF="$CTX_FULL" ;;
+  73) TAG=w2x4_noprior;    ROUNDS=2;  PER=4;  ELITES=2; LOCAL=0.25:0.60; STYLE=reflect;       GUID=minimal;    CTXF="$CTX_SIZE" ;;
   *)  echo "ar195: no cell $i"; exit 1 ;;
 esac
 # Env overrides applied AFTER the table so the table cannot silently clobber them -- the ar129
