@@ -115,7 +115,7 @@ export AL_RC_MODE=aug AL_ONECYCLE_FULL=1
 .venv/bin/python -u -m albench.arch_search.arch_autoresearch \
   --task yeast --reservoir_cache "$PAIR" --D 30000 \
   --out_dir "$OUT/cell_yeast_glugly" \
-  --rounds 2 --per_round 3 --max_params 8000000 --elites 0 --resume \
+  --rounds 3 --per_round 4 --max_params 60000000 --elites 0 --resume \
   --model_max_min 15
 rc=$?; echo "arch loop rc=$rc"; [ $rc -eq 0 ] || fail=1
 

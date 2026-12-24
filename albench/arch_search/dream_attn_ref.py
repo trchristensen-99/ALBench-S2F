@@ -135,10 +135,10 @@ class UnlockDNACoreBlock(nn.Module):
 class AutosomeFinalLayersBlock(nn.Module):
     """Pointwise conv to 256 channels, global average pool, one linear."""
 
-    def __init__(self, in_channels=256):
+    def __init__(self, in_channels=256, n_out=1):
         super().__init__()
         self.mapper = nn.Conv1d(in_channels=in_channels, out_channels=256, kernel_size=1, padding='same')
-        self.linear = nn.Sequential(nn.Linear(256, 1))
+        self.linear = nn.Sequential(nn.Linear(256, n_out))
 
     def forward(self, x):
         x = self.mapper(x)
@@ -148,14 +148,19 @@ class AutosomeFinalLayersBlock(nn.Module):
 
 
 class Net(nn.Module):
-    """DREAM-Attn in the human-benchmark configuration (first conv 256 ks 7, 4 Conformer blocks ks 15 rate .1), built for the 240-bp input standard."""
+    """DREAM-Attn in the human-benchmark configuration (first conv 256 ks 7, 4 Conformer blocks ks 15 rate .1), built for the 240-bp input standard.
 
-    def __init__(self):
+    n_out is the number of conditions predicted at once (1 = the human default, unchanged).
+    seqsize sizes the positional embedding and MUST match the input: 240 in human, 150 for
+    the yeast DREAM window. It was hard-coded at 240, so this architecture could not be used
+    on yeast at all."""
+
+    def __init__(self, n_out=1, seqsize=240):
         super().__init__()
         self.first = AutosomeFirstLayersBlock(in_channels=4, out_channels=256)
         self.core = UnlockDNACoreBlock(in_channels=self.first.out_channels, out_channels=self.first.out_channels,
-                                       seqsize=240, n_blocks=4, kernel_size=15, rate=0.1, num_heads=8)
-        self.final = AutosomeFinalLayersBlock(in_channels=self.core.out_channels)
+                                       seqsize=seqsize, n_blocks=4, kernel_size=15, rate=0.1, num_heads=8)
+        self.final = AutosomeFinalLayersBlock(in_channels=self.core.out_channels, n_out=n_out)
 
     def forward(self, x):
         x = self.first(x)

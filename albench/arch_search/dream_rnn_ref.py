@@ -78,10 +78,10 @@ class BHICoreBlock(nn.Module):
 class AutosomeFinalLayersBlock(nn.Module):
     """Pointwise conv to 256 channels, global average pool, one linear. Length-agnostic."""
 
-    def __init__(self, in_channels=320):
+    def __init__(self, in_channels=320, n_out=1):
         super().__init__()
         self.mapper = nn.Conv1d(in_channels=in_channels, out_channels=256, kernel_size=1, padding='same')
-        self.linear = nn.Sequential(nn.Linear(256, 1))
+        self.linear = nn.Sequential(nn.Linear(256, n_out))
 
     def forward(self, x):
         x = self.mapper(x)
@@ -91,14 +91,19 @@ class AutosomeFinalLayersBlock(nn.Module):
 
 
 class Net(nn.Module):
-    """DREAM-RNN in the human-benchmark configuration (first 320 ks 9/15 dropout .2, BiLSTM hidden 320, core 320 ks 9/15, dropout .2/.5), on 4-channel one-hot input of any length."""
+    """DREAM-RNN in the human-benchmark configuration (first 320 ks 9/15 dropout .2, BiLSTM hidden 320, core 320 ks 9/15, dropout .2/.5), on 4-channel one-hot input of any length.
 
-    def __init__(self):
+    n_out is the number of conditions predicted at once; 1 is the human default and is
+    byte-identical to what this class was before it took the argument. A yeast
+    glucose/glycerol run passes 2, and without it the final Linear(256, 1) made a
+    two-condition run die on a reshape after the data path had done everything right."""
+
+    def __init__(self, n_out=1):
         super().__init__()
         self.first = BHIFirstLayersBlock(in_channels=4, out_channels=320, kernel_sizes=(9, 15), pool_size=1, dropout=0.2)
         self.core = BHICoreBlock(in_channels=self.first.out_channels, out_channels=320, lstm_hidden_channels=320,
                                  kernel_sizes=(9, 15), pool_size=1, dropout1=0.2, dropout2=0.5)
-        self.final = AutosomeFinalLayersBlock(in_channels=self.core.out_channels)
+        self.final = AutosomeFinalLayersBlock(in_channels=self.core.out_channels, n_out=n_out)
 
     def forward(self, x):
         x = self.first(x)

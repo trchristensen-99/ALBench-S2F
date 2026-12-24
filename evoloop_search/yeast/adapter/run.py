@@ -134,8 +134,12 @@ def main() -> int:
     arch_path = os.path.join(os.getcwd(), "model.py")
     channels = int(os.environ.get("EVO_CHANNELS", "4"))
     try:
-        _, Net = load_arch(arch_path)
-        net = Net()
+        # n_out is passed in case the design accepts it (a reference architecture does); a
+        # proposal that takes no arguments writes its own output width and is unaffected.
+        _, build = load_arch(
+            arch_path, n_out=(1 if tr_y.ndim == 1 else int(tr_y.shape[1])), seq_len=INPUT_LEN
+        )
+        net = build()
         with torch.no_grad():
             probe = net(torch.zeros(2, channels, INPUT_LEN))
         if probe.reshape(len(probe), -1).shape[1] != (1 if tr_y.ndim == 1 else tr_y.shape[1]):

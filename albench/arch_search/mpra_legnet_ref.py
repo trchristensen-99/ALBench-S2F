@@ -139,6 +139,7 @@ class LegNet(nn.Module):
                  pool_sizes,
                  resize_factor,
                  activation=nn.SiLU,
+                 n_out=1,
                  ):
         super().__init__()
         assert len(pool_sizes) == len(ef_block_sizes)
@@ -178,7 +179,7 @@ class LegNet(nn.Module):
         self.head = nn.Sequential(nn.Linear(out_ch * 2, out_ch * 2),
                                    nn.BatchNorm1d(out_ch * 2),
                                    activation(),
-                                   nn.Linear(out_ch * 2, 1))
+                                   nn.Linear(out_ch * 2, n_out))
 
     def forward(self, x):
         x = self.stem(x)
@@ -192,11 +193,14 @@ class LegNet(nn.Module):
 
 
 class Net(nn.Module):
-    """The published MPRA-LegNet (K562 configuration: stem 64 / ks 11, four EffBlocks ks 9 of widths 80 96 112 128, MaxPool 2 each, resize factor 4, SiLU) with its published initialisation. Any input length divisible by 16."""
+    """The published MPRA-LegNet (K562 configuration: stem 64 / ks 11, four EffBlocks ks 9 of widths 80 96 112 128, MaxPool 2 each, resize factor 4, SiLU) with its published initialisation. Any input length divisible by 16.
 
-    def __init__(self):
+    n_out is the number of conditions predicted at once; 1 is the published configuration and
+    is unchanged by the argument existing."""
+
+    def __init__(self, n_out=1):
         super().__init__()
-        self.legnet = LegNet(in_ch=4, stem_ch=64, stem_ks=11, ef_ks=9, ef_block_sizes=[80, 96, 112, 128], pool_sizes=[2, 2, 2, 2], resize_factor=4)
+        self.legnet = LegNet(in_ch=4, stem_ch=64, stem_ks=11, ef_ks=9, ef_block_sizes=[80, 96, 112, 128], pool_sizes=[2, 2, 2, 2], resize_factor=4, n_out=n_out)
         self.legnet.apply(initialize_weights)
 
     def forward(self, x):

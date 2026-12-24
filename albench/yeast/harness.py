@@ -71,8 +71,24 @@ RECIPES = {
 }
 
 
-def load_arch(name_or_path: str) -> tuple[str, Callable[[], Any]]:
-    """Return (source, factory) for a reference name or a path to a file defining ``Net``."""
+def load_arch(
+    name_or_path: str, n_out: int = 1, seq_len: int = INPUT_LEN
+) -> tuple[str, Callable[[], Any]]:
+    """Return (source, build) for a reference name or a path to a file defining ``Net``.
+
+    ``build()`` takes no arguments, which is the contract a *proposed* architecture obeys --
+    the proposer is told the output width and writes it into its own final layer. The three
+    REFERENCE architectures are shared with the human path, where every run has one output,
+    so they were written with ``nn.Linear(..., 1)`` hard-coded and a two-condition yeast run
+    died on `shape '[512, 2]' is invalid for input of size 512` after the data path had done
+    everything right. They now take ``n_out`` (and ``seq_len``, which DREAM-Attn needs for its
+    positional embedding and which is 240 in human and 150 here) as keyword arguments with
+    the human defaults, so ``Net()`` is unchanged and ``Net(n_out=2)`` is a two-condition
+    model. Keywords the class does not accept are simply not passed, so an architecture file
+    from elsewhere still works.
+    """
+    import inspect
+
     if name_or_path in REFERENCE_ARCHS:
         import importlib
 
@@ -83,7 +99,21 @@ def load_arch(name_or_path: str) -> tuple[str, Callable[[], Any]]:
     exec(compile(src, f"<arch:{name_or_path}>", "exec"), ns)  # noqa: S102
     if "Net" not in ns:
         raise ValueError(f"{name_or_path} defines no class Net")
-    return src, ns["Net"]
+    Net = ns["Net"]
+    try:
+        accepts = set(inspect.signature(Net.__init__).parameters) - {"self"}
+    except (TypeError, ValueError):
+        accepts = set()
+    kw = {
+        k: v
+        for k, v in (("n_out", n_out), ("seq_len", seq_len), ("seqsize", seq_len))
+        if k in accepts
+    }
+    # A Net with no `n_out` argument is NOT rejected here: a proposed architecture is told the
+    # output width in its prompt and writes it into its own final layer, so it legitimately
+    # takes no arguments at all. The output width is checked by a forward pass on two rows in
+    # `train_student`, which is where both shapes can be named.
+    return src, (lambda: Net(**kw))
 
 
 def pearson(a, b) -> float:
@@ -182,15 +212,9 @@ def train_student(
     t0 = time.time()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
-    src, Net = load_arch(arch)
-
-    torch.manual_seed(seed)
-    np.random.seed(seed % (2**32))
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-    model = Net().to(dev)
-    n_params = sum(p.numel() for p in model.parameters())
-
+    # The DATA decides how many conditions there are, so the shapes are read before the model
+    # is built -- the architecture is then constructed to match, rather than the labels being
+    # bent to fit an architecture.
     Xtr = onehot(train_seqs, channels)
     ytr = np.asarray(train_y, np.float32)
     n_out = 1 if ytr.ndim == 1 else ytr.shape[1]
@@ -202,6 +226,28 @@ def train_student(
         raise SystemExit(
             f"corpus has {n_out} label column(s), validation has {v_out}. A student cannot be "
             f"selected on conditions it was not trained on."
+        )
+
+    src, build = load_arch(arch, n_out=n_out, seq_len=INPUT_LEN)
+
+    torch.manual_seed(seed)
+    np.random.seed(seed % (2**32))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    model = build().to(dev)
+    n_params = sum(p.numel() for p in model.parameters())
+    # One forward pass on two rows, before the optimiser exists. A model whose output width
+    # is wrong fails here in a line that names both shapes, instead of on epoch 1 as
+    # `shape '[512, 2]' is invalid for input of size 512` -- which is what the hard-coded
+    # one-output reference architectures actually did to the first two-condition run.
+    with torch.no_grad():
+        model.eval()
+        _probe = model(torch.from_numpy(Xva[:2]).to(dev))
+        _w = 1 if _probe.ndim == 1 else int(_probe.shape[-1])
+    if _w != n_out:
+        raise RuntimeError(
+            f"{arch} returns {tuple(_probe.shape)} for 2 inputs, i.e. {_w} condition(s), but "
+            f"the labels have {n_out}. A {n_out}-condition model must return (batch,{n_out})."
         )
 
     # Inputs stay on the HOST and move a batch at a time. Holding them resident was the
