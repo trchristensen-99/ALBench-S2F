@@ -125,7 +125,9 @@ human number and does not transfer), `compute.*` (your machine) and `agents.back
 
 ```bash
 evoloop check yeast-arch                 # trains the unchanged base design once, and checks
-                                         # that it stops and resumes when asked
+                                         # that it stops and resumes when asked. On the YEAST
+                                         # evaluator it will report that it did NOT resume:
+                                         # that is expected, see the limitations below.
 evoloop brief yeast-arch --answer agents.backend=stub --answer budget.evaluations=4 \
                          --confirm "Your Name"
 evoloop run yeast-arch --name dry
