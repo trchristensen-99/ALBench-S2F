@@ -18,7 +18,7 @@ cell bought as much diversity as changing the loop -- so a between-cell number m
 until it is read against the within-cell one from REPLICATE cells of the same shape. The
 w1x8_rep2 and w8x1_rep2 cells exist for exactly that denominator.
 
-For a two-output run the residuals are reported per condition AND on the K562-HepG2
+For a two-output run the residuals are reported per condition AND on the between-condition
 DIFFERENCE, which is the harder quantity: models that collapse to predicting one number and
 copying it look identical there whatever they look like per column.
 
@@ -87,6 +87,7 @@ for d in dirs:
             {
                 "cell": d.name,
                 "id": meta.get("model_id", mp.stem),
+                "task": meta.get("task"),
                 "pred": vp,
                 "lab": lab,
                 "r": float(meta["val_pearson"]),
@@ -117,10 +118,14 @@ if len(models) < 2:
     sys.exit("\nnot enough scored models to correlate yet")
 
 ncol = max(m["pred"].shape[1] for m in models)
-# Column 0 is K562 and is what the K562-only eval panel scores; column 1 is HepG2.
-views: list[tuple[str, object]] = [("col0_K562", 0)]
+# Column 0 is what the single-condition eval panel scores -- K562 in human, glucose in yeast
+# -- and column 1 is the second condition. The names come off the cells' own `task`, because
+# a yeast cell labelled "K562" in a report is a different reading of the same number.
+_tasks = {m.get("task") for m in models} - {None}
+_cond = ("glucose", "glycerol") if _tasks == {"yeast"} else ("K562", "HepG2")
+views: list[tuple[str, object]] = [(f"col0_{_cond[0]}", 0)]
 if ncol > 1:
-    views += [("col1_HepG2", 1), ("difference", "d")]
+    views += [(f"col1_{_cond[1]}", 1), ("difference", "d")]
 
 
 def take(arr, v):
@@ -175,7 +180,7 @@ for vname, v in views:
             "(<0 means changing the loop beats re-running it)"
         )
 
-rows = all_rows["col0_K562"]
+rows = all_rows[views[0][0]]
 cells = sorted(by_cell)
 if len(cells) > 1 and rows:
     print("\nmean residual correlation (col0), cell x cell -- lower is more complementary")

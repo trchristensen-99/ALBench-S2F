@@ -520,7 +520,7 @@ measurable — but it means a wave run today finds models that are good at *leve
 how good they happen to be at the *difference*. Decide this before the first real wave;
 §4.1 step 0.
 
-### 3.3 What was actually run, and what it produced
+### 3.3 What was actually run on the SINGLE-condition corpus, and what it produced
 
 Two jobs on CSHL, 2026-12-24, both on a single MIG slice (`migq`, 10.8 GB), neither taking a
 GPU from the live architecture wave.
@@ -598,6 +598,97 @@ Both are checked by `scratchpad/dec24/yd203_check.py`, which reads the artefacts
 to be satisfied by their existence: `task=yeast` and `input_length=150` in every meta, eval
 sets that are DREAM classes and not the 18 K562 sets, a yeast validation stamp, and no
 constant or non-finite prediction array.
+
+### 3.4 What was run on the TWO-condition corpus, which is the one that matters
+
+`scratchpad/dec24/yd207_two_condition.sbatch`, one MIG slice, 2026-12-24. The corpus rebuild
+and the split audit ran separately on CPU (`scripts/yeast/build_yeast_corpus.py --what pair`,
+then `scripts/yeast/audit_split.py`).
+
+**The shapes, read off the files** — this is the whole bug in four lines:
+
+```
+outputs/yeast_corpus/pair_GluGly_d600000.npz   (600000, 2)   stamp=deboer_measured
+outputs/yeast_corpus/val_glugly20k.npz         (20000, 2)    stamp=deboer_measured   <- NEW
+outputs/yeast_corpus/random_d600000.npz        (600000,)     stamp=dream_measured
+outputs/yeast_corpus/val_dream20k.npz          (20000,)      stamp=dream_measured
+```
+
+**Six refusals, every one of which fired** (the job fails if any of them *succeeds*, because
+a guard that has never fired is a guard nobody has tested):
+
+```
+2-column corpus + 1-column val   -> "...has 2 label column(s) but val_dream20k.npz has 1 ...
+                                     asset 'yeast_pair_val_cache'"
+1-column corpus + 2-column val   -> the same, the other way round, naming 'yeast_val_cache'
+--n_out 1 on a 2-column pool     -> "...the pool has 2 label column(s). Pass --n_out 2, drop
+                                     the flag and let the pool decide, or ..."
+--flank_ctx 20 on a yeast run    -> "the HUMAN input standard ... Drop both flags."
+a human oracle_v3 pool           -> "is stamped 'oracle_v3', the HUMAN K562 oracle ..."
+bench33 with a mismatched --val  -> the column-count refusal, from the student harness
+```
+
+**The student harness on its DEFAULTS** — no `--corpus`, no `--val`, nothing about conditions
+— picked `pair_GluGly_d30000.npz` and `val_glugly20k.npz` and trained a two-output model:
+
+```
+corpus=pair_GluGly_d30000.npz (deboer_measured) D=30000 cols=2 (glucose, glycerol)
+val=val_glugly20k.npz n=20000 cols=2
+r00_menu_000 dream_rnn D=30,000: best epoch 2 val 0.5921  (40s, 4,199,810 params)
+  random=0.6162 native_genomic=0.1390 high_expression=0.1737 low_expression=-0.2948
+  challenging=0.2752 snv=0.3396 motif_perturbation=0.6204 motif_tiling=0.7747
+  contrast (glucose/glycerol): r_glucose=0.5683 r_glycerol=0.6160
+  r_diff 0.0942  recovered 0.0669 (= r2 0.0089 x var 7.5406)
+  r2_explained 0.0063  slope 2.183
+```
+
+**Those numbers are a 2-epoch smoke and are not a result.** What they are is the check, and
+there are four things in them worth reading:
+
+1. **4,199,810 parameters against the single-condition model's 4,199,553** — exactly 257
+   more, which is one extra output's worth of weights and bias on a 256-wide head. The
+   architecture changed where it should and nowhere else.
+2. **The panel profile tracks the single-condition model class for class** (0.6162 vs 0.6323
+   on `random`, 0.7747 vs 0.7766 on `motif_tiling`, and the same ordering throughout) even
+   though the two models trained on *different libraries*. That is what scoring the glucose
+   column against glucose labels should look like; a ravelled or mis-selected column would
+   not.
+3. **`var(diff)` is 7.54, and the model recovers 0.067 of it.** The contrast endpoint is
+   computable, is on the scale §2.2 predicts, and has an obvious ceiling to be read against.
+4. **`slope 2.183`** — the predicted difference is under-scaled by a factor of two, with
+   `r2_explained` (0.0063) below `r2_from_corr` (0.0089). This is the yl151 signature in
+   miniature, at 2 epochs, and it is exactly the instrument §3.2(g) needs. Watch this number
+   on a converged run before deciding whether the loss needs standardising.
+
+**The architecture loop, with neither `--n_out` nor `--val_cache` given.** It reported
+
+```
+--val_cache not given; using .../outputs/yeast_corpus/val_glugly20k.npz
+task=yeast corpus=.../pair_GluGly_d30000.npz labels=deboer_measured n=30,000 cols=2
+  (glucose, glycerol) val=.../val_glugly20k.npz n=20,000 cols=2
+two-condition run: the DREAM eval panel is measured in glucose only, so every test_* number
+  scores column 0; the contrast endpoint r2_diff x var(diff) is on the validation set
+train=30,000 val=20,000 test=6,349 evals=8
+```
+
+i.e. the **pool** decided the condition count and the validation set followed it, which is
+the property that makes the default safe rather than merely convenient.
+
+**Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
+`scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
+`n_out` to equal the validation column count in `labels.npz`, recomputes `r2_diff x var(diff)`
+from the prediction arrays and checks the meta's stored figure against the recomputation.
+
+**One thing the verification found and fixed.** The three reference architectures
+(`dream_rnn`, `dream_attn`, `legnet`) are shared with the human path and had
+`nn.Linear(..., 1)` hard-coded, so the first two-condition student died on
+`shape '[512, 2]' is invalid for input of size 512` **after** the data path had done
+everything right — the one place a proposal-driven loop could not have caught it, because a
+proposed architecture is told its output width and writes it itself. All three now take
+`n_out` (default 1, parameter counts at 1 unchanged and asserted against the counts
+registered months ago: 4,199,553 / 4,620,289 / 1,322,465), and `train_student` probes the
+model with a two-row forward pass before the optimiser exists. `dream_attn` also had its
+positional embedding fixed at the human 240, so it could not run on yeast at all.
 
 ---
 
@@ -960,10 +1051,14 @@ Closed since this document was first written:
 
 - ~~No yeast student~~ — `scripts/yeast/bench33_yeast.py` (§4.2b), artefacts in the layout the
   shared analysis tools read.
-- ~~No yeast base pool at 600k/6M~~ — `outputs/yeast_corpus/random_d*.npz`, nested, measured
-  labels, 30k to 1M built and 6,065,325 unique rows available; `pair_GluGly_d*.npz` for the
-  two-condition arm. Built on CPU in minutes by `scripts/yeast/build_yeast_corpus.py`, because
-  the base corpus is real measurements and needs no oracle at all.
+- ~~No yeast base pool at 600k/6M~~ — `pair_GluGly_d*.npz` (the default, two conditions, up
+  to 600k of 991,117 available) and `random_d*.npz` (one condition, 30k to 1M built,
+  6,065,325 available), both nested with measured labels. Built on CPU in minutes by
+  `scripts/yeast/build_yeast_corpus.py`, because the base corpus is real measurements and
+  needs no oracle at all.
+- ~~No two-condition validation set, so no arm could be selected on the contrast~~ —
+  `val_glugly20k.npz`, built by the same command, audited at 0 exact and 0 one-substitution
+  overlaps (§2.4).
 - ~~Pools must be nested~~ — they are, and the builder asserts it rather than assuming it.
 - ~~Half the machinery is not in git~~ — `retrain_top8.py` and the stage B/C manifests are in
   `scratchpad/nov25/` now.
@@ -982,6 +1077,12 @@ Still open:
    students (`--bank <dir of .pt>`); `bench33_yeast.py --save-weights` writes them, but no
    yeast bank has been trained yet. That is the next thing Track B needs and it is ordinary
    GPU time, not new code.
+4. **The two-condition pool caps at 991,117 rows, and the generated reservoirs are
+   single-condition.** A generated yeast sequence has no de Boer measurement, so a
+   two-condition label for it would have to come from an oracle trained on the pair — which
+   does not exist; the ye43 DREAM-RNN oracle predicts one condition. So a reservoir × acquisition
+   comparison **on the contrast objective** cannot be run today at all, whereas the same
+   comparison on the single-condition objective can. Say which one a Track B result is about.
 
 ## 6. Data: where it is, and where it came from
 
@@ -1061,6 +1162,22 @@ and §2.2 already records what happens when two files are reasoned about by thei
 `sequence<TAB>exprA<TAB>exprB`, one row per sequence measured in both conditions:
 `pair_GluGly.tsv` (127 MB, 1,013,124 rows — **the pair the study uses**), `pair_GalGly.tsv`,
 `pair_GalGly_full.tsv` (3,000,000 rows), `pair_GluGal.tsv`.
+
+**Rebuilding them.** `scripts/yeast/build_condition_pair.py --a Glu.txt.gz --b Gly.txt.gz
+--out pair_GluGly.tsv` (the `--b` side is held in memory, so pass the smaller file there;
+~32 GB, CPU, about an hour). Until 2026-12-24 that script did not exist, although this asset
+had told readers to use it for weeks — the TSVs were made once by hand with `sort`/`join`.
+
+**It reproduces the original to 99.82%, and the 0.18% is the data, not the join.** Measured:
+1,013,119 of the original's 1,013,124 rows are shared, **0 rows are in the original and not
+the rebuild**, 570 extra rows appear, and **1,805 shared rows carry a different value**. Every
+one of those is a sequence the source file gives *two different measurements for* — e.g. a
+glycerol value of 13.92 in one row and 14.0 in another — so which number ends up in the pair
+depends on which duplicate row the join keeps, and the two constructions keep different ones.
+The script reports agreeing and disagreeing duplicates separately for exactly this reason, and
+does not average them: averaging two rows that disagree hides the disagreement. The corpora
+on disk were built from the **original** TSV; a rebuild is comparable with it to within that
+0.18%, not identical to it.
 
 ### 6.3 Vaishnav 2022 complex/defined — and what it actually is
 
@@ -1384,7 +1501,7 @@ The handoff has succeeded when, without asking us anything:
    artefact-level check.~~ **Done** — §3.3. Two of them: one from
    `scripts/yeast/bench33_yeast.py` and one from a `--task yeast` architecture-search cell,
    both scored on the DREAM panel and both passing `scratchpad/dec24/yd203_check.py`.
-2. ~~`albench doctor` says something true about yeast assets.~~ **Done** — 8 yeast assets, each
+2. ~~`albench doctor` says something true about yeast assets.~~ **Done** — 9 yeast assets, each
    with a real `how_to_get`.
 3. ~~The architecture loop can take a yeast corpus, and refuses rather than running the human
    path on it.~~ **Done** — `--task yeast`, with all three refusals exercised and a scored
