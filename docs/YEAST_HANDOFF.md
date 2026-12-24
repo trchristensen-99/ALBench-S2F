@@ -1064,12 +1064,16 @@ scratchpad/nov24/build_yeast_pools.sbatch  how the 5 yeast pools were built, and
 The handoff has succeeded when, without asking us anything:
 
 1. ~~A yeast student can be trained from the repo, on a yeast pool, and its artefacts pass an
-   artefact-level check.~~ **Done** — §3.3; `scripts/yeast/bench33_yeast.py`, checked by
-   `scratchpad/dec24/yd203_check.py`.
+   artefact-level check.~~ **Done** — §3.3. Two of them: one from
+   `scripts/yeast/bench33_yeast.py` and one from a `--task yeast` architecture-search cell,
+   both scored on the DREAM panel and both passing `scratchpad/dec24/yd203_check.py`.
 2. ~~`albench doctor` says something true about yeast assets.~~ **Done** — 8 yeast assets, each
    with a real `how_to_get`.
 3. ~~The architecture loop can take a yeast corpus, and refuses rather than running the human
-   path on it.~~ **Done** — `--task yeast`, with all three refusals exercised.
+   path on it.~~ **Done** — `--task yeast`, with all three refusals exercised and a scored
+   model out the other end.
+3b. ~~The split is fixed, documented and checked for leakage.~~ **Done** — §2.4: random split
+   under seed 42, 0 exact and 0 one-substitution overlaps at 600k and 1M.
 4. A corpus-axis result exists for yeast, reported against a replicate floor, above a stated
    quality floor, with `cap_hit` false for the models in it. **Open.** Needs the yeast noise
    floor (§3.2d) and the re-measured time budget (§3.2b) first.
