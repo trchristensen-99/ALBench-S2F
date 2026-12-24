@@ -194,6 +194,43 @@ def _neighbours(v: str):
                 yield v[:i] + b + v[i + 1 :]
 
 
+def drop_near_duplicates(cand_seqs, cand_vals, pool_seqs, want: int):
+    """Keep the first ``want`` candidate rows that are not within ONE substitution of the pool.
+
+    Carving the validation rows off the tail of the shuffled pool guarantees they are not IN
+    the corpus. It does not guarantee they are not one base from something in it, and in this
+    library they sometimes are: of a 20,000-row tail carve, 3 rows had a one-substitution
+    neighbour in the remaining 993,124. These are not a random-sequence coincidence -- an
+    80-mer has 4^80 neighbours, so chance collisions at this scale are nil -- they are real
+    near-duplicates in the de Boer library, the same oligo with a synthesis or sequencing
+    difference. A student that has seen one has half memorised the validation row.
+
+    They are dropped from the VALIDATION side, never from the pool, so the corpora stay
+    byte-identical prefixes of the same shuffled order and every number measured on them
+    stays comparable. The dropped rows end up in neither file.
+    """
+    pv = set(variable_region(pool_seqs))
+    keep_s, keep_v, dropped = [], [], 0
+    for i, v in enumerate(variable_region(cand_seqs)):
+        if len(keep_s) >= want:
+            break
+        if any(nb in pv for nb in _neighbours(v)):
+            dropped += 1
+            continue
+        keep_s.append(cand_seqs[i])
+        keep_v.append(cand_vals[i])
+    print(
+        f"  validation carve: kept {len(keep_s):,} of {len(cand_seqs):,} candidates, "
+        f"dropped {dropped:,} within one substitution of the training pool"
+    )
+    if len(keep_s) < want:
+        raise SystemExit(
+            f"only {len(keep_s):,} clean validation candidates for a requested {want:,}; "
+            f"widen the candidate block (--val-margin)."
+        )
+    return keep_s, np.asarray(keep_v, np.float32)
+
+
 def assert_disjoint(val_seqs: list[str], corpus_seqs: list[str], label: str) -> None:
     """Zero exact AND zero one-substitution overlap, measured rather than assumed.
 
@@ -230,6 +267,14 @@ def main() -> int:
     ap.add_argument("--name", default=None, help="corpus name (default: random / pair_GluGly)")
     ap.add_argument("--sizes", default="30000,100000,300000,600000")
     ap.add_argument("--val-size", type=int, default=20000)
+    ap.add_argument(
+        "--val-margin",
+        type=int,
+        default=2000,
+        help="extra rows cut into the validation candidate block (--what pair), so rows "
+        "within one substitution of the training pool can be dropped and still leave a full "
+        "validation set. Measured need on pair_GluGly: 3 rows per 20,000.",
+    )
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--pair-file", default=None)
     ap.add_argument(
@@ -286,11 +331,17 @@ def main() -> int:
         name = a.name or pf.stem
         # The validation rows come off the TAIL and the corpora off the head of the same
         # shuffled, deduplicated list, so no corpus can contain a validation row however
-        # large it is -- disjointness is a property of the slicing, not a thing to check
-        # afterwards and hope for. It is checked afterwards as well (assert_disjoint).
+        # large it is -- EXACT disjointness is a property of the slicing, not a thing to
+        # check afterwards and hope for. Near-duplication is not, so the tail is cut a
+        # little wider than the validation set needs and the rows within one substitution of
+        # the pool are dropped from it (drop_near_duplicates). Everything is then measured
+        # anyway (assert_disjoint): the construction is the argument, the audit is the
+        # evidence, and this project has twice shipped a split where only the first existed.
         n_val = min(a.val_size, max(0, len(seqs) // 10))
-        val_s, val_v = seqs[len(seqs) - n_val :], vals[len(seqs) - n_val :]
-        pool_s, pool_v = seqs[: len(seqs) - n_val], vals[: len(seqs) - n_val]
+        n_cand = min(len(seqs), n_val + a.val_margin)
+        cut = len(seqs) - n_cand
+        pool_s, pool_v = seqs[:cut], vals[:cut]
+        val_s, val_v = drop_near_duplicates(seqs[cut:], vals[cut:], pool_s, n_val)
         accession = (
             "GEO GSE104878 (de Boer et al., Nat Biotechnol 38:56-65, 2020); inner join on "
             "sequence of two carbon-source files"
@@ -316,14 +367,19 @@ def main() -> int:
                     "columns": list(CONDITIONS),
                     "seed": a.seed,
                     "nested": True,
-                    "val_rows_reserved": n_val,
+                    "val_rows_reserved": n_cand,
                     "labels": "measured expression -- no oracle in the loop",
                 },
             )
             written.append(p)
         _assert_nested(written)
         if n_val:
-            vp = out_dir / f"val_{name.replace('pair_', '').lower()}{n_val // 1000}k.npz"
+            # Measured BEFORE the file is written, against the WHOLE remaining pool rather
+            # than just the corpora written here: every corpus at every size is a prefix of
+            # it, so this is the stronger statement and it stays true for a size nobody has
+            # built yet. A split that leaks should not reach disk at all.
+            assert_disjoint(val_s, pool_s, "the whole remaining pair pool (every corpus size)")
+            vp = out_dir / f"val_{name.replace('pair_', '').lower()}{len(val_s) // 1000}k.npz"
             write(
                 vp,
                 val_s,
@@ -339,17 +395,20 @@ def main() -> int:
                     "accession": accession,
                     "columns": list(CONDITIONS),
                     "seed": a.seed,
-                    "carved_from": "the tail of the shuffled deduplicated pool",
+                    "carved_from": (
+                        f"the last {n_cand:,} rows of the shuffled deduplicated pool, with "
+                        "rows within one substitution of the pool dropped"
+                    ),
                     "disjoint_from": "every pair corpus at every size, the eval panel, "
                     "and the DREAM validation set",
+                    "audited": "0 exact and 0 one-substitution overlaps with the pool",
                     "labels": "measured expression -- no oracle in the loop",
                 },
             )
-            # Against the WHOLE remaining pool, not just the corpora written here: every
-            # corpus at every size is a prefix of it, so this is the stronger statement and
-            # it stays true for a size nobody has built yet.
-            assert_disjoint(val_s, pool_s, "the whole remaining pair pool (every corpus size)")
-        print(f"largest available: {len(seqs):,} unique rows ({n_val:,} reserved for validation)")
+        print(
+            f"largest available: {len(seqs):,} unique rows "
+            f"({n_cand:,} held back, {len(val_s):,} of them the validation set)"
+        )
         return 0
 
     src = Path(resolve("yeast_train"))
