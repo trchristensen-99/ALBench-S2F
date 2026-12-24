@@ -86,7 +86,11 @@ WIDE_LEN = len(WIDE_FLANK_5) + VARIABLE_LEN + len(WIDE_FLANK_3)  # 223
 #: refuse it by name rather than by making the collaborator switch a safety check off.
 YEAST_LABEL_IDS = frozenset(
     {
-        "dream_rnn_ye43",  # the current 10-fold DREAM-RNN ensemble, r 0.9647
+        # The stamp the built yeast pools actually carry (outputs/grid_pools/yeast_raw/*),
+        # read off the files rather than guessed: the current 10-fold DREAM-RNN ensemble,
+        # ensemble r 0.9647 on the 71,103 held-out DREAM test sequences.
+        "yeast_dream_rnn_ye43_10fold",
+        "dream_rnn_ye43",  # the shorter spelling, accepted so a rename is not a breakage
         "dream_measured",  # real MAUDE/FACS measurements, no model in the loop
     }
 )

@@ -81,6 +81,22 @@ def test_onehot_matches_the_oracle_encoder():
     assert got6[:, 4:].sum() == 0.0
 
 
+def test_an_already_windowed_row_passes_through_unchanged():
+    """The yeast pools store 150 bp windows; the raw-row path would quietly mangle them.
+
+    Without the explicit case, the 3' strip fires (the window ends with FLANK_3), the 5'
+    strip does not (it starts with FLANK_5, not ROW_PREFIX), and the crop keeps 57 bases of
+    plasmid plus 23 of the variable region -- a model that trains fine on 71% constant input.
+    """
+    rows = _rows()[:8]
+    windows = encoding.dream_window(rows)
+    assert encoding.dream_window(windows) == windows
+    np.testing.assert_array_equal(encoding.onehot(windows), encoding.onehot(rows))
+    # and the mangling is what would happen without it
+    naive = windows[0][: -len(standard.FLANK_3)][: standard.VARIABLE_LEN]
+    assert naive != encoding.variable_region([windows[0]])[0]
+
+
 def test_ambiguous_base_is_an_all_zero_column():
     x = encoding.onehot([standard.ROW_PREFIX + "N" * 80 + standard.ROW_SUFFIX])
     var = x[0, :, len(standard.FLANK_5) : len(standard.FLANK_5) + 80]

@@ -1,0 +1,82 @@
+#!/bin/bash
+# yd203: does the yeast path produce a real, scored yeast student, end to end?
+#
+# Two runs, one job, because "the code exists" is not the claim being made:
+#
+#   1. the yeast student harness: one DREAM-RNN student on the 30k nested corpus, scored on
+#      the real DREAM eval panel by class;
+#   2. the architecture loop under --task yeast: one round, one proposal, same corpus and
+#      panel, so the loop's own artefacts exist and ar195_verify.py has something to read.
+#
+# It also runs the REFUSALS, because a guard that has never fired is a guard nobody has
+# tested: --task yeast without --val_cache, and --task yeast with the human --flank_ctx.
+# Both must exit non-zero with the explanation, and the job fails if either succeeds.
+#
+# ONE short GPU slice. The architecture wave owns the rest; this takes a single card on
+# slow_nice (lowest priority, untyped gres: the typed form charges a per-type counter while
+# MaxJobsPU=40 is what binds) for a few minutes, not a full training run.
+#SBATCH --job-name=yd203
+#SBATCH --partition=gpuq
+#SBATCH --account=cshlsbs
+#SBATCH --qos=slow_nice
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
+#SBATCH --time=02:00:00
+#SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/yd203_%j.log
+set -uo pipefail
+REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
+KOO=/grid/koo/home/christen/nov25_extra
+cd "$REPO"
+export PYTHONPATH="$PWD:$PWD/experiments" MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp
+mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp "$KOO/outputs/yd203"
+CORPUS=outputs/yeast_corpus/random_d30000.npz
+VAL=outputs/yeast_corpus/val_dream20k.npz
+OUT="$KOO/outputs/yd203"
+python3 -c "import sys; print(sys.version)" 2>/dev/null || true
+nvidia-smi --query-gpu=name --format=csv,noheader || true
+
+fail=0
+
+echo "############ 1. REFUSALS (each must exit non-zero) ############"
+echo "--- no --val_cache ---"
+.venv/bin/python -m albench.arch_search.arch_autoresearch \
+  --task yeast --reservoir_cache "$CORPUS" --D 30000 --out_dir "$OUT/refuse_a" \
+  --rounds 1 --per_round 1 2>&1 | tail -6
+if [ "${PIPESTATUS[0]}" -eq 0 ]; then echo "FAIL: ran without --val_cache"; fail=1; fi
+
+echo "--- human --flank_ctx on a yeast run ---"
+.venv/bin/python -m albench.arch_search.arch_autoresearch \
+  --task yeast --reservoir_cache "$CORPUS" --D 30000 --out_dir "$OUT/refuse_b" \
+  --val_cache "$VAL" --flank_ctx 20 --shift_max 10 --rounds 1 --per_round 1 2>&1 | tail -6
+if [ "${PIPESTATUS[0]}" -eq 0 ]; then echo "FAIL: accepted the human input standard"; fail=1; fi
+
+echo "--- a HUMAN pool passed to the yeast path ---"
+.venv/bin/python -m albench.arch_search.arch_autoresearch \
+  --task yeast --reservoir_cache outputs/grid_pools/k562_nested/genomic_d30000.npz \
+  --D 30000 --out_dir "$OUT/refuse_c" --val_cache "$VAL" --rounds 1 --per_round 1 2>&1 | tail -6
+if [ "${PIPESTATUS[0]}" -eq 0 ]; then echo "FAIL: accepted a human pool"; fail=1; fi
+
+echo "############ 2. THE STUDENT HARNESS ############"
+.venv/bin/python scripts/yeast/bench33_yeast.py \
+  --D 30000 --arch dream_rnn --cfg smoke --seeds 0=123456 \
+  --corpus "$CORPUS" --val "$VAL" \
+  --out-root "$OUT/bench" 2>&1 | tail -25
+[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL: bench33_yeast"; fail=1; }
+
+echo "############ 3. THE ARCHITECTURE LOOP, --task yeast ############"
+export LLM_MODEL=${LLM_MODEL:-sonnet}
+export AL_RC_MODE=${AL_RC_MODE:-avg}
+.venv/bin/python -m albench.arch_search.arch_autoresearch \
+  --task yeast --reservoir_cache "$CORPUS" --D 30000 \
+  --val_cache "$VAL" --out_dir "$OUT/cell_yeast_smoke" \
+  --rounds 1 --per_round 1 --max_params 4000000 --elites 0 \
+  --model_max_min 6 2>&1 | tail -40
+[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL: arch loop"; fail=1; }
+
+echo "############ 4. WHAT WAS WRITTEN ############"
+ls -la "$OUT/bench"/*/ "$OUT/cell_yeast_smoke" 2>&1 | head -40
+.venv/bin/python scratchpad/dec24/yd203_check.py "$OUT/bench" "$OUT/cell_yeast_smoke" || fail=1
+
+echo "yd203 exit fail=$fail"
+exit $fail

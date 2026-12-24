@@ -43,14 +43,26 @@ _F3 = _flank_codes(FLANK_3)
 def variable_region(seqs) -> list[str]:
     """The 80 bp variable region of each row, with any embedded flank stripped.
 
-    Mirrors ``data.yeast.YeastDataset._add_plasmid_context`` exactly, including the order of
-    the two strips (3' first) and the pad-right/crop-right behaviour for rows whose random
-    region is not exactly 80 bp -- about 20% of the de Boer condition rows are 107-109 bp
-    rather than 110, so this is the common case, not an edge case.
+    Mirrors ``data.yeast.YeastDataset._add_plasmid_context`` exactly for a RAW row, including
+    the order of the two strips (3' first) and the pad-right/crop-right behaviour for rows
+    whose random region is not exactly 80 bp -- about 20% of the de Boer condition rows are
+    107-109 bp rather than 110, so this is the common case, not an edge case.
+
+    It also accepts a row that is ALREADY the 150 bp window, which ``data/yeast.py`` does not.
+    The yeast pools in ``outputs/grid_pools/yeast_raw/`` store exactly that (median length
+    150; the motif pools store bare 80-mers, so both forms are already in use). Running the
+    raw-row path over a 150 bp window is the quiet kind of wrong: the window ends with
+    ``FLANK_3`` so the 3' strip fires, it does not start with ``ROW_PREFIX`` so the 5' strip
+    does not, and the crop then keeps the first 80 bases -- which is 57 bases of plasmid flank
+    and the first 23 bases of the variable region. The model trains, the loss falls, and 71%
+    of every input is the same constant.
     """
     out = []
     for s in seqs:
         s = str(s).upper()
+        if len(s) == INPUT_LEN and s.startswith(FLANK_5) and s.endswith(FLANK_3):
+            out.append(s[len(FLANK_5) : len(FLANK_5) + VARIABLE_LEN])
+            continue
         if s.endswith(ROW_SUFFIX):
             s = s[: -len(ROW_SUFFIX)]
         if s.startswith(ROW_PREFIX):
