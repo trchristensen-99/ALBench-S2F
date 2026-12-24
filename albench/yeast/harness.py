@@ -145,9 +145,15 @@ def train_student(
             f"selected on conditions it was not trained on."
         )
 
-    xtr = torch.from_numpy(Xtr).to(dev)
-    ytr_t = torch.from_numpy(ytr).to(dev)
-    xva = torch.from_numpy(Xva).to(dev)
+    # Inputs stay on the HOST and move a batch at a time. Holding them resident was the
+    # obvious thing and does not survive contact with the sizes this study runs: 6M x 4 x 150
+    # float32 is 14 GB before the model allocates anything, and on a 12 GB MIG slice even the
+    # eval panel does not fit (snv alone is 46,641 sequences, and a BiLSTM's activations over
+    # them wanted 11 GB in one go). Per-batch transfer costs a few percent and removes the
+    # size ceiling entirely.
+    xtr = torch.from_numpy(Xtr)
+    ytr_t = torch.from_numpy(ytr)
+    xva = torch.from_numpy(Xva)
 
     bs, epochs = recipe["batch"], recipe["epochs"]
     n_tr = len(train_seqs)
@@ -167,40 +173,38 @@ def train_student(
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     @torch.no_grad()
-    def predict(x, rc: bool, chunk: int = 4096):
+    def predict(x, rc: bool, chunk: int = int(os.environ.get("YEAST_EVAL_CHUNK", 512))):
         model.eval()
         out = []
         for i in range(0, len(x), chunk):
             xb = x[i : i + chunk]
             if rc:
-                xb = torch.from_numpy(reverse_complement(xb.cpu().numpy())).to(dev)
-            out.append(model(xb).float().cpu())
-        return torch.cat(out).numpy()
+                xb = torch.from_numpy(reverse_complement(xb.numpy()))
+            out.append(model(xb.to(dev)).float().cpu())
+        return torch.cat(out).numpy() if out else np.zeros(0, np.float32)
 
     best, best_state, best_ep, hist = -2.0, None, -1, []
     for ep in range(epochs):
         model.train()
-        perm = torch.randperm(n_tr, device=dev)
+        perm = torch.randperm(n_tr)
         tl = []
         for b in range(steps_pe):
             ib = perm[b * bs : (b + 1) * bs]
             if len(ib) == 0:
                 continue
-            xb = xtr[ib]
+            xb = xtr[ib].to(dev, non_blocking=True)
             # Reverse complement with p .5, as the human harness does. There is no shift:
             # the yeast variable region sits at a fixed distance from the TATA box, so
             # sliding the window is a different construct, not an augmentation.
             rcm = torch.rand(len(ib), device=dev) > 0.5
             if rcm.any():
-                flipped = xb.clone()
-                sub = flipped[rcm]
-                sub = sub.flip(-1)
+                sub = xb[rcm].flip(-1)
                 sub[:, :4] = sub[:, :4].flip(1)
-                flipped[rcm] = sub
-                xb = flipped
+                xb = xb.clone()
+                xb[rcm] = sub
             with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 pred = model(xb).float()
-                tgt = ytr_t[ib]
+                tgt = ytr_t[ib].to(dev, non_blocking=True)
                 loss = F.mse_loss(pred.reshape(tgt.shape), tgt)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -226,7 +230,7 @@ def train_student(
     preds["val_pred"], preds["fwd_val_pred"] = (f + rv) / 2, f
     report = {"val_pearson": pearson(preds["val_pred"], yva)}
     for k, (seqs, y) in panel.items():
-        xk = torch.from_numpy(onehot(seqs, channels)).to(dev)
+        xk = torch.from_numpy(onehot(seqs, channels))
         f, rv = predict(xk, rc=False), predict(xk, rc=True)
         preds[f"test_pred_{k}"], preds[f"fwd_test_pred_{k}"] = (f + rv) / 2, f
         report[f"test_{k}"] = pearson(preds[f"test_pred_{k}"], y)

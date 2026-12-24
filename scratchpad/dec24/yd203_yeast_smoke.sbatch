@@ -33,10 +33,10 @@ REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
 KOO=/grid/koo/home/christen/nov25_extra
 cd "$REPO"
 export PYTHONPATH="$PWD:$PWD/experiments" MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp
-mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp "$KOO/outputs/yd203"
+mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp "$KOO/outputs/yd203b"
 CORPUS=outputs/yeast_corpus/random_d30000.npz
 VAL=outputs/yeast_corpus/val_dream20k.npz
-OUT="$KOO/outputs/yd203"
+OUT="$KOO/outputs/yd203b"
 python3 -c "import sys; print(sys.version)" 2>/dev/null || true
 nvidia-smi --query-gpu=name --format=csv,noheader || true
 
@@ -69,8 +69,14 @@ echo "############ 2. THE STUDENT HARNESS ############"
 [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL: bench33_yeast"; fail=1; }
 
 echo "############ 3. THE ARCHITECTURE LOOP, --task yeast ############"
-export LLM_MODEL=${LLM_MODEL:-sonnet}
-export AL_RC_MODE=${AL_RC_MODE:-avg}
+# The proposer is a CLI, and a compute node does not have it on PATH -- the first attempt
+# reported `FileNotFoundError: 'claude'` four rounds running and aborted with nothing trained.
+# Same block the wave's launchers use (scratchpad/dec23/ar195_multicond.sbatch).
+export LLM_MODEL="${LLM_MODEL:-claude-opus-4-5}"
+export PATH="/grid/wsbs/home_norepl/christen/.local/bin:$PATH"
+export CLAUDE_BIN=/grid/wsbs/home_norepl/christen/.local/bin/claude
+command -v claude >/dev/null || { echo "yd203: claude CLI not on PATH"; fail=1; }
+export AL_RC_MODE=${AL_RC_MODE:-aug}
 .venv/bin/python -m albench.arch_search.arch_autoresearch \
   --task yeast --reservoir_cache "$CORPUS" --D 30000 \
   --val_cache "$VAL" --out_dir "$OUT/cell_yeast_smoke" \
