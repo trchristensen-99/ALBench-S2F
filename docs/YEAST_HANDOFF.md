@@ -274,11 +274,25 @@ overlaps have already cost this project a re-run (`gc_matched` sharing 285–317
 `gc_sweep`; `zoonomia_orthologs` at 15.4% exact duplicates), both of which looked like
 generalisation.
 
-Run it on any corpus you build:
+**Result, measured 2026-12-24** on `random_d600000`, `random_d1000000` and
+`pair_GluGly_d600000`, against all 63,400 classified panel sequences:
+
+```
+exact overlap with the corpus              0
+one substitution from a corpus sequence    0     (240 neighbours per panel sequence enumerated)
+validation overlap with the corpus         0
+corpus rows unique                         600,000 / 600,000 and 1,000,000 / 1,000,000
+corpus row length                          150 bp, every row
+```
+
+Zero on every class, including the 46,641 SNV sequences, which is the result the SNV argument
+above predicts only if the corpus really is disjoint. Run it on any corpus you build:
 
 ```bash
 python scripts/yeast/audit_split.py --corpus <corpus.npz> --val outputs/yeast_corpus/val_dream20k.npz
 ```
+
+Output: `/grid/koo/home/christen/nov25_extra/outputs/yd206/split_*.json`.
 
 For the two-condition arm, the paired set is `pair_GluGly.tsv`, **1,013,124 rows** measured in
 both conditions — that is the ceiling for a two-condition model. A larger single-condition set
