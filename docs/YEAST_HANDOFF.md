@@ -321,14 +321,13 @@ through — but the default is a trap and the fix belongs in `build_pool.py`.
 
 ### 3.3 What was actually run, and what it produced
 
-The claims in §3.1 are the output of `scratchpad/dec24/yd203_yeast_smoke.sbatch`, one job on
-one MIG slice, checked by `scratchpad/dec24/yd203_check.py`, which reads the artefacts and
-refuses to be satisfied by their existence: it asserts `task=yeast` and `input_length=150` in
-every meta, that the eval sets are the DREAM classes and not the 18 K562 sets, that the
-validation stamp is a yeast label space, and that no prediction array is constant.
+Two jobs on CSHL, 2026-12-24, both on a single MIG slice (`migq`, 10.8 GB), neither taking a
+GPU from the live architecture wave.
 
-It also runs the **refusals**, because a guard that has never fired is a guard nobody has
-tested. All three fire:
+**`scratchpad/dec24/yd203_yeast_smoke.sbatch` — the refusals and the student harness.**
+
+A guard that has never fired is a guard nobody has tested, so it runs all three and fails the
+job if any of them *succeeds*. All three fire:
 
 ```
 --task yeast without --val_cache   -> "the default validation set is human chr19/21/X ..."
@@ -336,7 +335,42 @@ tested. All three fire:
 a human oracle_v3 pool             -> "is stamped 'oracle_v3', the HUMAN K562 oracle ..."
 ```
 
-Re-run it; the numbers it prints are a 2-epoch smoke and are not a result.
+Then one DREAM-RNN student, 4,199,553 parameters, on the 30k measured corpus, 39 seconds for a
+2-epoch smoke:
+
+```
+corpus=random_d30000.npz (dream_measured) D=30000 val=val_dream20k.npz n=20000
+panel={random:6349, native_genomic:578, high_expression:968, low_expression:997,
+       challenging:1953, snv:46641, motif_perturbation:3288, motif_tiling:2626}
+val 0.4263  random 0.6323  native_genomic 0.1529  high_expression 0.1760
+low_expression -0.2908  challenging 0.2838  snv 0.3613  motif_perturbation 0.6183
+motif_tiling 0.7766
+```
+
+**Those numbers are a 2-epoch smoke and are not a result.** They are here because their
+*shape* is the check: a model scored against the wrong organism's labels gives ~0 everywhere,
+and this does not. The negative on `low_expression` is what an unconverged model does on a
+narrow class, not a bug.
+
+**`scratchpad/dec24/yd204_arch_cell.sbatch` — the architecture loop under `--task yeast`.**
+Same corpus, same validation set, same panel, with the proposer live. The loop reports
+
+```
+task=yeast corpus=outputs/yeast_corpus/random_d30000.npz labels=dream_measured n=30,000
+val=outputs/yeast_corpus/val_dream20k.npz n=20,000
+yeast eval panel: random=6,349 ... (measured DREAM labels; there is NO out-of-distribution set here)
+train=30,000 val=20,000 test=6,349 evals=8
+```
+
+and the proposer writes architectures sized for the yeast input — the first one it returned
+declared `nn.Parameter(torch.randn(1, 150, 128))`, i.e. it read `seq_len=150` off the contract
+rather than the human 240. That one was rejected for being 30,197,569 parameters against the
+cap, which is the loop working as designed.
+
+Both are checked by `scratchpad/dec24/yd203_check.py`, which reads the artefacts and refuses
+to be satisfied by their existence: `task=yeast` and `input_length=150` in every meta, eval
+sets that are DREAM classes and not the 18 K562 sets, a yeast validation stamp, and no
+constant or non-finite prediction array.
 
 ---
 
