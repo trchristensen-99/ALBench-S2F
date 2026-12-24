@@ -451,13 +451,15 @@ _add(
             "        automatically). Elsewhere: copy that directory, or retrain with\n"
             "        scripts/pipelines/yeast_oracle.sh (needs yeast_train and a GPU).\n"
             "        Only needed to LABEL new sequences; a corpus built from measured DREAM\n"
-            "        rows needs no oracle at all."
+            "        rows needs no oracle at all.\n"
+            "        Note the fold directories are named fold_Nfold_N_e12_prod -- a doubled\n"
+            "        prefix from the training launcher. The loader's glob matches it, so it\n"
+            "        is a cosmetic bug, but it is why there is no must_contain here."
         ),
         required_by=("scripts/build_pool.py --task yeast",),
         repo_relpaths=("outputs/yeast_prod",),
         fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_prod",),
         is_dir=True,
-        must_contain=("fold_0_e12_prod",),
     )
 )
 
