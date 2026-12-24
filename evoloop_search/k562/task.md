@@ -24,16 +24,31 @@ Reverse-complement and window-shift augmentation are applied by the harness, bef
 model sees anything, and predictions are averaged over both strands at evaluation. **Do not
 implement either**: doing it again inside the model stacks two shifts and corrupts the window.
 
-Output: one value per sequence, `(batch,)` or `(batch, 1)`.
+Output: one value per **condition** measured on that sequence. `N_OUT` in the base design says
+how many -- it is set from the corpus, not chosen -- and the final layer must be
+`nn.Linear(..., N_OUT)`. With one condition, return `(batch,)` or `(batch, 1)`; with more,
+return `(batch, N_OUT)` and do **not** call `.squeeze()`, or a two-column prediction is
+broadcast against a two-column target as if it were a column and the whole training run is
+wasted. A design whose width does not match the corpus is rejected before it trains.
+
+Where the corpus holds two conditions they are the same 200-bp sequence measured in two human
+cell lines, K562 and HepG2. The two are highly correlated, so predicting one number and
+copying it into both columns scores deceptively well per column: the quantity that separates
+designs is the **difference** between the columns, which is small, and it is reported.
 
 ## The score
 
-Pearson correlation between predicted and measured activity on a held-out validation split,
-higher is better. Several further held-out evaluations are run on every design and recorded,
-but they are not shown to you and must not be optimized against.
+Pearson correlation between predicted and measured activity, higher is better. Validation is
+real held-out chromosomes (chr19, chr21, chrX) -- not a slice of the training pool -- so a
+design cannot be selected on sequence it trained on. Several further held-out evaluations are
+run on every design and recorded, but they are not shown to you and must not be optimized
+against.
 
-The training set here is small -- 10,000 sequences -- which is the regime this search is
-about. Models that need far more data than that will not show their advantage.
+The training-set size is stated in the brief and is fixed for every design in this run, so a
+design that needs far more data than that will not show its advantage. Every design gets the
+same wall-clock budget, scaled to that size and to the GPU it lands on; a design that does not
+reach its own stopping rule inside it is recorded as truncated, and truncation is not a
+result. Cheaper designs are therefore worth more than their score alone suggests.
 
 ## What is known on this task
 

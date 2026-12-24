@@ -138,9 +138,25 @@ train and a report appears, set the real backend and budget, confirm again, and 
 
 ### The human K562 search
 
-Identical, with `evoloop_search/k562` in place of `evoloop_search/yeast`, and `EVO_POOL`
-(a nested pool such as `outputs/grid_pools/k562_nested/genomic_d10000.npz`) in place of
-`EVO_CORPUS`/`EVO_VAL`. Optionally `EVO_EVALSETS` for the hidden held-out sets.
+Identical, with `evoloop_search/k562` in place of `evoloop_search/yeast`, and in place of
+`EVO_CORPUS`/`EVO_VAL`:
+
+```bash
+export EVO_POOL="$ALB/outputs/grid_pools/k562_nested/genomic_d10000.npz"  # as --reservoir_cache
+export EVO_D=10000                  # rows drawn from it, as --D; unset = the whole pool
+export EVO_CELL_DIR=/path/to/one/directory   # the loop-format artefacts for the WHOLE run
+```
+
+There is no `EVO_VAL` and no validation knob: validation is real chr19/21/X, resolved by the
+same loader our loop calls, and the same rows for every design and every model the study has
+trained. That is what makes the two searches comparable at all, and it is why the K562
+evaluator no longer carves 10% of the training pool at random -- that branch put a model's
+own training chromosomes in its validation set.
+
+The number of output conditions follows the pool. On the two-condition corpus our loop is
+searching (K562 + HepG2) the base design's head sizes itself from `EVO_N_OUT`, which the
+evaluator sets; a design whose width does not match is a rejected proposal, not a crash
+twenty GPU-minutes in.
 
 ---
 
@@ -200,8 +216,23 @@ python $A/ar195_axes.py       "$R" --min_r <your floor>
 python $A/ar195_diversity.py  "$R"     # ensemble value, against the REPLICATE floor
 ```
 
-The K562 evaluator calls `train_one`, which does not write that layout, so there only
-`result.json` and evoloop's own leaderboard are available.
+The **K562** evaluator writes our loop's own layout instead -- `r00_arch_NNN.npz`,
+`r00_arch_NNN_meta.json` and one `labels.npz` -- into the single directory named by
+`EVO_CELL_DIR`, so one evoloop run is one *cell* in our vocabulary and the same three scripts
+read it beside our loop's cells with no conversion:
+
+```bash
+python $A/ar195_diversity.py "$EVO_CELL_DIR" "$OURS/w1x8_*" --min_r <your floor>
+```
+
+Two things that decide whether that comparison means anything:
+
+- **The baseline is a replicate, not another cell.** Two models from one search share a
+  proposer context and an elite lineage and sit +0.0227 above independent replicates. Run the
+  evoloop arm twice at the same settings, or compare against our loop's `*_rep*` cells, and
+  read every between-search difference against that floor.
+- **Apply the quality floor first.** `--min_r` is not decoration: without it the most
+  "complementary" models are the unconverged ones, which `ar195_truncation.py` will show you.
 
 `ar195_verify.py` is not in that list on purpose: it checks the human input standard
 (`wide`, `ctx_F`, `seq_len`) and will flag a yeast cell for being correctly yeast. Use

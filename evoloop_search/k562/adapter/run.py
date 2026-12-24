@@ -4,24 +4,59 @@ WHY IT CALLS OUR TRAINER. The point of this search is to compare evoloop's searc
 against ours. If the two ran different training code, the comparison would be between
 harnesses -- different augmentation, different schedules, different early stopping -- and
 nothing could be attributed to the search. So this imports `arch_autoresearch.train_one` and
-hands it the same data, the same input standard and the same recipe our loop uses. The only
-thing that differs between the two systems is which designs get proposed.
+hands it the same data, the same split, the same input standard, the same recipe sampler and
+the same wall-clock budget our loop uses. The only thing that differs between the two systems
+is which designs get proposed.
 
-RESUME. train_one now checkpoints every epoch, so this evaluator can take a short time limit
-and be continued after preemption. `evojob.Job` supplies the deadline, the stop request and
-the state directory; train_one does the saving.
+FOUR THINGS THIS USED TO GET WRONG, each of which would have made the comparison meaningless
+while producing a full, plausible leaderboard:
+
+  * It carved validation at random out of the training pool. That is the branch
+    `load_chr_train_pool` refuses (AGENTS.md: chr7/13 are test, chr19/21/X validation, and
+    the holdout is absolute) -- a model was selected on the chromosomes it trained on, and
+    on a different validation set from every model our loop has produced, so no evoloop
+    score could be put beside one of ours. It now calls the loader our loop calls.
+  * It assumed ONE output column. The corpus our loop is searching is two-condition
+    (K562 + HepG2); a one-output design on it dies on a broadcast error 20 GPU-minutes in,
+    which reads as a bad proposal. The width now follows the pool and a mismatch is a
+    rejected proposal, stated up front.
+  * It replaced the sampled epoch count with the evoloop allowance (800). A one-cycle
+    schedule only anneals in its last third, so an 800-epoch schedule early-stopped at 33
+    is not a short run, it is a run evaluated at a learning rate it was never meant to be
+    evaluated at -- the exact failure task.md warns the agents about. The allowance is now
+    the DEFAULT epoch count (set it to the loop's 80), and a design that states its own
+    `TRAIN = {"epochs": ...}` keeps it, exactly as a proposal does in our loop.
+  * It gave each design the job's whole wall clock. Our models get
+    `time_budget.per_model_cap_min(D, gpu)` -- ~118 min on an H100 and ~590 on a V100 at
+    D=300k. Unbounded training would have let evoloop win on compute rather than on search.
+    The cap is now the same number, counted ACROSS resumes.
+
+RESUME. train_one checkpoints every epoch, so this evaluator can take a short time limit and
+be continued after preemption. `evojob.Job` supplies the deadline, the stop request and the
+state directory; train_one does the saving. The training seconds already spent are persisted
+beside the recipe, because t0 restarts on every start and a per-start cap is not a cap.
 
 WHAT IS HIDDEN. Only the validation score and a few shape diagnostics are returned to the
 agents. Every held-out evaluation goes under `diagnostics.hidden`, which evoloop stores and
 never shows a writer -- otherwise the search would be fitting the test sets through the
 agents' reading of the leaderboard.
 
+WHAT IS WRITTEN FOR THE READOUT. Besides evoloop's own `result.json`, each design writes the
+artefact layout our loop writes -- `r00_arch_NNN.npz` (val_pred/test_pred) and
+`r00_arch_NNN_meta.json` -- into ONE shared directory, `EVO_CELL_DIR`, plus `labels.npz`
+once. One evoloop run is then one "cell" in our vocabulary, and
+`scratchpad/dec23/ar195_{diversity,axes,truncation}.py` read it beside our own cells with no
+conversion step. Because validation is the full chr19/21/X set for every run, the residual
+vectors are aligned across both searches and can be correlated directly.
+
 NO ABSOLUTE PATHS. `evoloop init` copies this file into a search folder, so it cannot find
 the repository from `__file__`. Everything it needs is named by an environment variable:
 
   ALBENCH_REPO   (required unless `albench` already imports) checkout of ALBench-S2F
-  EVO_POOL       (required) a nested K562 pool .npz, e.g. genomic_d10000.npz
-  EVO_EVALSETS   directory of `*_oracle.npz` held-out sets; omit to score validation only
+  EVO_POOL       (required) a K562 pool .npz, as our loop's --reservoir_cache takes
+  EVO_D          training rows to draw from it (default: the whole pool), as --D
+  EVO_CELL_DIR   where the loop-format artefacts go (default: beside this design's output)
+  EVO_BASE_CAP_MIN   H100-equivalent per-model cap; default 0 = the measured budget
   EVO_SEED, EVO_ALLOWANCE, EVO_DATA_FRACTION, EVO_OUT_DIR   set by evoloop
 """
 
@@ -29,13 +64,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 
 import evojob
 import numpy as np
-
-FLANK_CTX, SHIFT_MAX = 20, 10  # the student input standard; not a free parameter here
 
 
 def _repo_on_path() -> str:
@@ -59,51 +93,71 @@ def _repo_on_path() -> str:
     return repo
 
 
-def pearson(a, b):
-    m = np.isfinite(a) & np.isfinite(b)
-    if m.sum() < 10 or a[m].std() == 0 or b[m].std() == 0:
-        return float("nan")
-    return float(np.corrcoef(a[m], b[m])[0, 1])
+def _atomic_write(path: str, text: str) -> None:
+    with open(path + ".part", "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(path + ".part", path)
 
 
 def main() -> int:
     job = evojob.Job()
     seed = int(os.environ.get("EVO_SEED", "0"))
-    repo = _repo_on_path()
+    _repo_on_path()
     pool = os.environ.get("EVO_POOL", "")
     if not pool or not os.path.exists(pool):
         raise SystemExit(
-            f"EVO_POOL={pool!r} does not exist. It must name a nested K562 pool .npz, such as "
+            f"EVO_POOL={pool!r} does not exist. It must name a K562 pool .npz of the kind our "
+            "loop takes as --reservoir_cache, such as "
             "outputs/grid_pools/k562_nested/genomic_d10000.npz; `albench doctor` says how to "
             "obtain the assets it is built from."
         )
 
     import torch
+    from scaling_hp_search import load_all_test_sets, load_chr_test_genomic, load_chr_train_pool
 
     from albench.arch_search import arch_autoresearch as aa
     from albench.arch_search.flank_context import wide_onehot
     from albench.arch_search.flank_context import wrap as wrap_ctx
 
-    sys.path.insert(0, os.getcwd())
-    import model as design  # base/model.py, with the design's block spliced in
+    # The input standard is READ, not retyped. A literal 20/10 here keeps the old value the
+    # day the context sweep moves the constant, while claiming to be the standard.
+    from albench.arch_search.harness_standard import FLANK_CTX, SHIFT_MAX
+    from albench.core.contrast import contrast_metrics
+    from albench.core.run_status import stop_fields
+    from albench.core.time_budget import gpu_class, per_model_cap_min
 
-    # --- data: the same pool, split and framing the loop uses -----------------------------
-    z = np.load(pool, allow_pickle=True)
-    seqs = np.asarray(z["sequences"], dtype=object)
-    y = np.asarray(z["oracle_labels"], np.float32)
+    # --- data: the loader our loop calls, with the arguments our loop passes ---------------
+    # chr_val=True is the whole point: validation is the real chr19/21/X set, the same rows
+    # for every design and for every model our loop has trained, so the two searches can be
+    # compared on aligned residuals rather than on two different validation sets.
+    D = int(float(os.environ.get("EVO_D", "0") or 0)) or None
+    tr_s, tr_y, va_s, va_y = load_chr_train_pool(
+        D,
+        ref_only=True,
+        val_frac=0.1,
+        seed=0,
+        reservoir_cache=pool,
+        chr_val=True,
+    )
     frac = float(os.environ.get("EVO_DATA_FRACTION", "1") or 1)
-    rng = np.random.default_rng(0)  # the split is fixed across designs, not per seed
-    order = rng.permutation(len(seqs))
-    n_val = max(1, int(0.1 * len(order)))
-    va, tr = order[:n_val], order[n_val:]
-    if frac < 1:
-        tr = tr[: max(1, int(frac * len(tr)))]
+    if frac < 1:  # a prefix, so a cheaper screen is a SUBSET of the full run, not another draw
+        keep = max(1, int(frac * len(tr_s)))
+        tr_s, tr_y = tr_s[:keep], tr_y[:keep]
+
+    ytr = np.asarray(tr_y, np.float32)
+    yva = np.asarray(va_y, np.float32)
+    n_out = 1 if ytr.ndim == 1 else int(ytr.shape[1])
 
     def enc(ss):
         return wide_onehot([str(s) for s in ss], FLANK_CTX + SHIFT_MAX)
 
-    Xtr, ytr = enc(seqs[tr]), y[tr]
-    Xva, yva = enc(seqs[va]), y[va]
+    Xtr, Xva = enc(tr_s), enc(va_s)
+
+    # The design is imported AFTER n_out is known, so base/model.py can size its head from
+    # EVO_N_OUT. A design that hard-codes a width is still checked below.
+    os.environ["EVO_N_OUT"] = str(n_out)
+    sys.path.insert(0, os.getcwd())
+    import model as design  # base/model.py, with the design's block spliced in
 
     # --- build; a design that cannot be built is a rejected proposal, not a crash ---------
     try:
@@ -111,18 +165,23 @@ def main() -> int:
         n_params = sum(p.numel() for p in net.parameters() if p.requires_grad)
         with torch.no_grad():
             probe = net(torch.from_numpy(Xtr[:2]))
-        if probe.reshape(len(probe), -1).shape[1] != 1:
-            raise ValueError(f"forward returned shape {tuple(probe.shape)}, expected one value")
+        width = int(probe.reshape(len(probe), -1).shape[1])
+        if width != n_out:
+            raise ValueError(
+                f"forward returned {width} value(s) per sequence; this corpus has {n_out} "
+                f"condition(s), so the final layer must be nn.Linear(..., {n_out})"
+            )
     except Exception as exc:
         job.finish(score=None, valid=False, rejected=f"did not build: {type(exc).__name__}: {exc}")
         return 0
 
-    # --- train, with the loop's own recipe and its resume hooks ---------------------------
+    # --- the recipe, and the wall-clock budget, both as our loop sets them -----------------
     # The recipe must be IDENTICAL on a resume. sample_train draws at random on every call,
     # so a continued job would pick a different optimizer, fail to load the checkpoint's
     # parameter groups, and silently start over -- losing exactly the work resume exists to
     # keep. So it is persisted beside the checkpoint and re-read, and a design may state its
     # own recipe (`TRAIN = {...}` in model.py) just as our loop's proposals can.
+    spec = getattr(design, "TRAIN", {}) or {}
     rec_path = os.path.join(job.checkpoints, "recipe.json")
     if os.path.exists(rec_path):
         tc = json.load(open(rec_path))
@@ -130,14 +189,27 @@ def main() -> int:
         import random as _random
 
         _random.seed(seed)  # deterministic given the seed, so a rebuild matches
-        tc = aa.sample_train(getattr(design, "TRAIN", {}) or {})
-        tc["epochs"] = int(float(os.environ.get("EVO_ALLOWANCE", tc["epochs"])))
+        tc = aa.sample_train(spec)
+        # The allowance is the DEFAULT epoch count, not a cap on the schedule. Overriding a
+        # design's own epochs with it truncates a one-cycle schedule before it anneals, which
+        # costs 0.05-0.18 Pearson r here; set evaluation.allowance to the loop's 80.
+        if "epochs" not in spec:
+            tc["epochs"] = int(float(os.environ.get("EVO_ALLOWANCE") or tc["epochs"]))
         os.makedirs(job.checkpoints, exist_ok=True)
-        with open(rec_path + ".part", "w") as fh:
-            json.dump(tc, fh)
-        os.replace(rec_path + ".part", rec_path)
+        _atomic_write(rec_path, json.dumps(tc))
     torch.manual_seed(seed)
     np.random.seed(seed)
+
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
+    cap_min = per_model_cap_min(len(tr_s), gpu, float(os.environ.get("EVO_BASE_CAP_MIN", "0") or 0))
+    # Counted across resumes: train_one's own clock restarts on every start, so a per-start
+    # cap is not a cap at all on a queue that preempts.
+    spent_path = os.path.join(job.checkpoints, "spent.json")
+    try:
+        spent_s = float(json.load(open(spent_path))["train_seconds"])
+    except Exception:
+        spent_s = 0.0
+    remaining_s = max(30.0, cap_min * 60.0 - spent_s)
 
     def on_epoch(ep, vmse, best):
         job.report(ep + 1, -float(best))  # reported as higher-is-better
@@ -148,7 +220,7 @@ def main() -> int:
         return None
 
     t0 = time.time()
-    net, info, _ = aa.train_one(
+    net, info, used = aa.train_one(
         net,
         Xtr,
         ytr,
@@ -156,10 +228,13 @@ def main() -> int:
         yva,
         tc,
         device="cuda" if torch.cuda.is_available() else "cpu",
-        max_sec=10**9,  # the deadline is evojob's; this cap would hide a pause
+        max_sec=remaining_s,
         log=lambda s: print(s, flush=True),
         ckpt_dir=job.checkpoints,
         on_epoch=on_epoch,
+    )
+    _atomic_write(
+        spent_path, json.dumps({"train_seconds": spent_s + (time.time() - t0), "cap_min": cap_min})
     )
     if info.get("paused"):
         job.pause()  # leaves; the job is submitted again and train_one continues
@@ -170,40 +245,103 @@ def main() -> int:
 
     # --- score: validation for the agents, everything else hidden -------------------------
     vp = aa.predict_rc(net, Xva)
-    score = pearson(vp, yva)
+    score = aa.pear(vp, yva)
+    vr_cols = vcontrast = None
+    if n_out > 1 and np.ndim(yva) > 1:
+        vr_cols = [aa.pear(np.asarray(vp)[:, j], yva[:, j]) for j in range(n_out)]
+        if n_out == 2:
+            vcontrast = contrast_metrics(np.asarray(vp, float), np.asarray(yva, float))
 
-    hidden = {}
-    ev = os.environ.get("EVO_EVALSETS") or os.path.join(repo, "data/k562/test_sets_ag_s2_chrsplit")
-    if os.path.isdir(ev):
-        for f in sorted(os.listdir(ev)):
-            if not f.endswith("_oracle.npz"):
-                continue
-            t = np.load(os.path.join(ev, f), allow_pickle=True)
-            # oracle_mean is the canonical label on these sets; oracle_labels is what the
-            # pools use, and true_label is the measured value where one exists. Take the
-            # first that is present rather than assuming one naming.
-            key = next(
-                (k for k in ("oracle_mean", "oracle_labels", "true_label") if k in t.files), None
-            )
-            if "sequences" not in t.files or key is None:
-                continue
-            name = f[: -len("_oracle.npz")]
-            hidden[f"test_{name}"] = pearson(
-                aa.predict_rc(net, enc(np.asarray(t["sequences"], dtype=object))),
-                np.asarray(t[key], np.float32),
-            )
+    # Every evaluation set is labelled in ONE condition (the 18 human sets are K562 only), so
+    # a multi-condition model is scored on them through column 0 and the meta says so.
+    def col0(v):
+        v = np.asarray(v)
+        return v[:, 0] if v.ndim > 1 else v
+
+    te_s, te_oracle, te_true = load_chr_test_genomic()
+    te_pred = aa.predict_rc(net, enc(te_s))
+    hidden = {"test_genomic": aa.pear(col0(te_pred), te_oracle)}
+    hidden["test_genomic_measured"] = aa.pear(col0(te_pred), te_true)
+    tests = load_all_test_sets()
+    set_pred = {}
+    for name, (sq, lab) in sorted(tests.items()):
+        set_pred[name] = aa.predict_rc(net, enc(sq))
+        hidden[f"test_{name}"] = aa.pear(col0(set_pred[name]), lab)
+    # The brief names its held-out metric `test_pearson_genomic`. Alias rather than rename the
+    # eval sets, so the other twenty keep the names the rest of the study uses -- without it
+    # the leaderboard's test column is blank and the hidden score cannot be read back at all.
+    hidden["test_pearson_genomic"] = hidden["test_genomic"]
 
     # A behaviour descriptor: where this design's validation errors fall, bucketed by true
     # activity. Designs that are wrong in the same places get similar vectors, which is what
-    # an archive or a crossover pairing needs.
-    resid = np.asarray(vp, float) - np.asarray(yva, float)
-    bins = np.quantile(yva, np.linspace(0, 1, 9))
+    # an archive or a crossover pairing needs. Column 0 for a multi-condition run.
+    resid = col0(vp).astype(float) - col0(yva).astype(float)
+    y0 = col0(yva).astype(float)
+    bins = np.quantile(y0, np.linspace(0, 1, 9))
     sig = [
-        float(
-            np.nanmean(resid[(yva >= lo) & (yva < hi)]) if ((yva >= lo) & (yva < hi)).any() else 0.0
-        )
+        float(np.nanmean(resid[(y0 >= lo) & (y0 < hi)]) if ((y0 >= lo) & (y0 < hi)).any() else 0.0)
         for lo, hi in zip(bins[:-1], bins[1:])
     ]
+
+    # --- the loop's own artefact layout, so one reader can see both searches ---------------
+    cell = os.environ.get("EVO_CELL_DIR") or job.out
+    os.makedirs(cell, exist_ok=True)
+    num = int((re.findall(r"\d+", os.path.basename(job.out.rstrip("/"))) or ["0"])[-1])
+    mid = f"r00_arch_{num:03d}"
+    if not os.path.exists(os.path.join(cell, "labels.npz")):
+        lab = {"val_labels": yva, "test_oracle": te_oracle, "test_true": te_true}
+        for name, (_sq, lv) in tests.items():
+            lab[f"oracle_{name}"] = lv
+        np.savez_compressed(os.path.join(cell, "labels.npz.part"), **lab)
+        os.replace(os.path.join(cell, "labels.npz.part"), os.path.join(cell, "labels.npz"))
+    preds = {"val_pred": vp, "test_pred": te_pred}
+    preds.update({f"pred_{k}": v for k, v in set_pred.items()})
+    np.savez_compressed(
+        os.path.join(cell, mid + ".npz.part"),
+        **{k: np.asarray(v, np.float32) for k, v in preds.items()},
+    )
+    os.replace(os.path.join(cell, mid + ".npz.part"), os.path.join(cell, mid + ".npz"))
+    meta = {
+        "model_id": mid,
+        "strategy": "evoloop_search",  # not arch_search: the one field that says which search
+        "search": "evoloop",
+        "evoloop_run": os.path.basename(os.path.dirname(os.path.dirname(job.out.rstrip("/")))),
+        "evoloop_design": os.path.basename(job.out.rstrip("/")),
+        "task": "k562",
+        "input_length": 200 + 2 * FLANK_CTX,
+        "round": 0,
+        "n_params": int(n_params),
+        "train_config": tc,
+        "seed": seed,
+        "optimizer_used": used,
+        "D": len(tr_s),
+        "pool": pool,
+        "val_pearson": score,
+        "best_val_pearson": score,
+        "test_oracle_pearson": hidden["test_genomic"],
+        "n_out": n_out,
+        "test_scored_column": 0 if n_out > 1 else None,
+        "val_pearson_per_col": vr_cols,
+        "val_pearson_diff": None if vcontrast is None else vcontrast["r_diff"],
+        "val_contrast_recovered": None if vcontrast is None else vcontrast["recovered"],
+        "val_contrast": vcontrast,
+        "val_mse": info.get("best_val_mse"),
+        **stop_fields(
+            info,
+            elapsed_s=spent_s + (time.time() - t0),
+            cap_s=cap_min * 60,
+            epochs_requested=tc.get("epochs"),
+        ),
+        "gpu": gpu,
+        "gpu_class": gpu_class(gpu),
+        "harness": {
+            k: os.environ[k]
+            for k in ("AL_RC_MODE", "AL_ONECYCLE_FULL", "AL_PATIENCE", "AL_EMA", "AL_RECIPE_MODE")
+            if os.environ.get(k)
+        }
+        | {"flank_ctx": FLANK_CTX, "shift_max": SHIFT_MAX},
+    }
+    _atomic_write(os.path.join(cell, mid + "_meta.json"), json.dumps(meta, indent=2, default=str))
 
     job.finish(
         score=score,
@@ -214,23 +352,28 @@ def main() -> int:
         signature=sig,
         diagnostics={
             "val_mse": float(info.get("best_val_mse", float("nan"))),
-            "train_minutes": round((time.time() - t0) / 60, 2),
+            "train_minutes": round((spent_s + time.time() - t0) / 60, 2),
+            "cap_minutes": round(cap_min, 1),
+            "truncated_by_time": bool(info.get("truncated_by_time")),
+            "n_out": n_out,
+            "model_id": mid,
             "hidden": hidden,
         },
         captured={
-            "environment": {"framework": f"PyTorch {torch.__version__}"},
+            "environment": {"framework": f"PyTorch {torch.__version__}", "gpu": gpu},
             "training": {
                 "recipe": {k: tc[k] for k in sorted(tc)},
                 "input": {
-                    "length": 240,
+                    "length": 200 + 2 * FLANK_CTX,
                     "flank_ctx": FLANK_CTX,
                     "shift_max": SHIFT_MAX,
                     "rc_averaged": True,
                 },
+                "data": {"pool": os.path.basename(pool), "D": len(tr_s), "n_out": n_out},
             },
         },
     )
-    print(json.dumps({"score": score, "params": n_params, "hidden": len(hidden)}))
+    print(json.dumps({"score": score, "params": n_params, "hidden": len(hidden), "id": mid}))
     return 0
 
 

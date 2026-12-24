@@ -25,8 +25,14 @@ budget:
   wall_clock_hours: null
 
 evaluation:
-  allowance: 800
-  allowance_unit: steps
+  # EPOCHS, and 80 because that is what our loop's recipe sampler gives a proposal that does
+  # not state its own. The allowance is the DEFAULT epoch count here, not a clock cap on the
+  # schedule: a one-cycle schedule only anneals in its last third, so handing a design 800
+  # epochs and stopping it on patience at 33 evaluates it at a learning rate it was never
+  # meant to be evaluated at, which costs 0.05-0.18 Pearson r on this data. A design that
+  # states `TRAIN = {"epochs": ...}` keeps its own, exactly as a proposal does in our loop.
+  allowance: 80
+  allowance_unit: epochs
   # 0.008 is the single-run spread MEASURED on this human setting (AutoResearch variance,
   # Oct 19). It is a human number: do not carry it to another organism or another corpus.
   noise: 0.008
