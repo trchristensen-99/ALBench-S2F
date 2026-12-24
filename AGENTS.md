@@ -34,6 +34,12 @@ error tells you how to obtain each file.
 | `albench/paths.py` | where every external data asset lives | only to declare a new asset |
 | `albench/cli.py` | the `albench` command | rarely |
 | `experiments/`, `scripts/` | research code, accreted over a year | treat as legacy; do not copy its patterns |
+| [docs/YEAST_HANDOFF.md](docs/YEAST_HANDOFF.md) | the yeast half: what exists, what does not, and what the human wave already settled | yes, when a gap it lists gets filled |
+
+**Working on yeast? Read [docs/YEAST_HANDOFF.md](docs/YEAST_HANDOFF.md) first.** Several things
+that read as supported are not: there is no yeast student harness, `albench/core/paths.py` declares
+no yeast asset, and the architecture loop's data path is human-only — point it at a yeast pool and
+it loads human test sets and reports plausible nonsense.
 
 `experiments/` and `scripts/` contain a lot of one-off analysis. It is kept for
 reproducibility. **It is not the API and not a style model.** New shared code goes
