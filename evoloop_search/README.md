@@ -188,14 +188,20 @@ run also writes `study.json` in CAMEO's format, which `albench/arch_search/cameo
 writes for our loop's runs too, so the two searches can be put in one table.
 
 For the comparison that matters -- whether the two searches produce models that fail
-differently -- use our tools on the artefacts, in this order:
+differently -- use our tools on the artefacts. The **yeast** evaluator writes the bench33
+layout (`r00_menu_000.npz`, `r00_menu_000_meta.json`, `labels.npz`) into each design's output
+directory, which evoloop puts at `<search>/runs/<name>/out/R<N>/`, so:
 
 ```bash
 A=scratchpad/dec23
-python $A/ar195_truncation.py '<run>/*/'     # who ran out of clock; parameters vs. r
-python $A/ar195_axes.py       '<run>/*/' --min_r <your floor>
-python $A/ar195_diversity.py  '<run>/*/'     # ensemble value, against the REPLICATE floor
+R='yeast-arch/runs/<name>/out/R*'
+python $A/ar195_truncation.py "$R"     # who ran out of clock; parameters vs. r
+python $A/ar195_axes.py       "$R" --min_r <your floor>
+python $A/ar195_diversity.py  "$R"     # ensemble value, against the REPLICATE floor
 ```
+
+The K562 evaluator calls `train_one`, which does not write that layout, so there only
+`result.json` and evoloop's own leaderboard are available.
 
 `ar195_verify.py` is not in that list on purpose: it checks the human input standard
 (`wide`, `ctx_F`, `seq_len`) and will flag a yeast cell for being correctly yeast. Use
