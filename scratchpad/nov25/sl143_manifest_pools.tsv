@@ -1,0 +1,6 @@
+motif_shared_core	-	300000	1
+motif_shared_core	-	300000	2
+random	-	300000	1
+random	-	300000	2
+random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	45.7,29.0,13.3,3.9,3.8,4.2	300000	1
+random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	45.7,29.0,13.3,3.9,3.8,4.2	300000	2

@@ -1,0 +1,74 @@
+lo-random_100000_epistemic	motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	epistemic	1	-
+lo-random_300000_epistemic	motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	epistemic	1	-
+lo-random_1000000_epistemic	motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	epistemic	1	-
+lo-motif_shared_core_100000_epistemic	random,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	epistemic	1	-
+lo-motif_shared_core_300000_epistemic	random,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	epistemic	1	-
+lo-motif_shared_core_1000000_epistemic	random,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	epistemic	1	-
+lo-motif_ct_enriched_100000_epistemic	random,motif_shared_core,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	epistemic	1	-
+lo-motif_ct_enriched_300000_epistemic	random,motif_shared_core,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	epistemic	1	-
+lo-motif_ct_enriched_1000000_epistemic	random,motif_shared_core,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	epistemic	1	-
+lo-evoaug_paper2023_100000_epistemic	random,motif_shared_core,motif_ct_enriched,mutagenesis,zoonomia_orthologs	-	100000	epistemic	1	-
+lo-evoaug_paper2023_300000_epistemic	random,motif_shared_core,motif_ct_enriched,mutagenesis,zoonomia_orthologs	-	300000	epistemic	1	-
+lo-evoaug_paper2023_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,mutagenesis,zoonomia_orthologs	-	1000000	epistemic	1	-
+lo-mutagenesis_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,zoonomia_orthologs	-	100000	epistemic	1	-
+lo-mutagenesis_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,zoonomia_orthologs	-	300000	epistemic	1	-
+lo-mutagenesis_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,zoonomia_orthologs	-	1000000	epistemic	1	-
+lo-zoonomia_orthologs_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis	-	100000	epistemic	1	-
+lo-zoonomia_orthologs_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis	-	300000	epistemic	1	-
+lo-zoonomia_orthologs_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis	-	1000000	epistemic	1	-
+prop-genomic3x_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,1,1,3,3,3	100000	epistemic	1	-
+prop-genomic3x_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,1,1,3,3,3	300000	epistemic	1	-
+prop-genomic3x_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,1,1,3,3,3	1000000	epistemic	1	-
+prop-motif3x_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,3,3,1,1,1	100000	epistemic	1	-
+prop-motif3x_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,3,3,1,1,1	300000	epistemic	1	-
+prop-motif3x_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	1,3,3,1,1,1	1000000	epistemic	1	-
+prop-random6x_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	6,1,1,1,1,1	100000	epistemic	1	-
+prop-random6x_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	6,1,1,1,1,1	300000	epistemic	1	-
+prop-random6x_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	6,1,1,1,1,1	1000000	epistemic	1	-
+prop-as10m_100000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	45.7,29.0,13.3,3.9,3.8,4.2	100000	epistemic	1	-
+prop-as10m_300000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	45.7,29.0,13.3,3.9,3.8,4.2	300000	epistemic	1	-
+prop-as10m_1000000_epistemic	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	45.7,29.0,13.3,3.9,3.8,4.2	1000000	epistemic	1	-
+union6_100000_diversity_kmeans	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	diversity_kmeans	1	--embed-layer main.2
+union6_300000_diversity_kmeans	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	diversity_kmeans	1	--embed-layer main.2
+union6_1000000_diversity_kmeans	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	diversity_kmeans	1	--embed-layer main.2
+motif_shared_core_300000_diversity_kmeans	motif_shared_core	-	300000	diversity_kmeans	1	--embed-layer main.2
+random_300000_diversity_kmeans	random	-	300000	diversity_kmeans	1	--embed-layer main.2
+union6_100000_unc_then_diverse	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	unc_then_diverse	1	--oversample 4
+union6_300000_unc_then_diverse	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	unc_then_diverse	1	--oversample 4
+union6_1000000_unc_then_diverse	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	unc_then_diverse	1	--oversample 4
+motif_shared_core_300000_unc_then_diverse	motif_shared_core	-	300000	unc_then_diverse	1	--oversample 4
+random_300000_unc_then_diverse	random	-	300000	unc_then_diverse	1	--oversample 4
+union6_100000_badge	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	badge	1	-
+union6_300000_badge	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	badge	1	-
+union6_1000000_badge	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	badge	1	-
+motif_shared_core_300000_badge	motif_shared_core	-	300000	badge	1	-
+random_300000_badge	random	-	300000	badge	1	-
+union6_100000_badge_epistemic_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	badge_epistemic_only	1	-
+union6_300000_badge_epistemic_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	badge_epistemic_only	1	-
+union6_1000000_badge_epistemic_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	badge_epistemic_only	1	-
+motif_shared_core_300000_badge_epistemic_only	motif_shared_core	-	300000	badge_epistemic_only	1	-
+random_300000_badge_epistemic_only	random	-	300000	badge_epistemic_only	1	-
+union6_100000_badge_kmeanspp_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	badge_kmeanspp_only	1	-
+union6_300000_badge_kmeanspp_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	badge_kmeanspp_only	1	-
+union6_1000000_badge_kmeanspp_only	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	badge_kmeanspp_only	1	-
+motif_shared_core_300000_badge_kmeanspp_only	motif_shared_core	-	300000	badge_kmeanspp_only	1	-
+random_300000_badge_kmeanspp_only	random	-	300000	badge_kmeanspp_only	1	-
+union6_100000_activity_normalized	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	100000	activity_normalized	1	-
+union6_300000_activity_normalized	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	activity_normalized	1	-
+union6_1000000_activity_normalized	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	1000000	activity_normalized	1	-
+motif_shared_core_300000_activity_normalized	motif_shared_core	-	300000	activity_normalized	1	-
+random_300000_activity_normalized	random	-	300000	activity_normalized	1	-
+random_300000_epistemic_rep2	random	-	300000	epistemic	2	-
+motif_shared_core_300000_epistemic_rep2	motif_shared_core	-	300000	epistemic	2	-
+motif_ct_enriched_300000_epistemic_rep2	motif_ct_enriched	-	300000	epistemic	2	-
+evoaug_paper2023_300000_epistemic_rep2	evoaug_paper2023	-	300000	epistemic	2	-
+mutagenesis_300000_epistemic_rep2	mutagenesis	-	300000	epistemic	2	-
+zoonomia_orthologs_300000_epistemic_rep2	zoonomia_orthologs	-	300000	epistemic	2	-
+union6_300000_epistemic_rep2	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	epistemic	2	-
+random_300000_epistemic_rep3	random	-	300000	epistemic	3	-
+motif_shared_core_300000_epistemic_rep3	motif_shared_core	-	300000	epistemic	3	-
+motif_ct_enriched_300000_epistemic_rep3	motif_ct_enriched	-	300000	epistemic	3	-
+evoaug_paper2023_300000_epistemic_rep3	evoaug_paper2023	-	300000	epistemic	3	-
+mutagenesis_300000_epistemic_rep3	mutagenesis	-	300000	epistemic	3	-
+zoonomia_orthologs_300000_epistemic_rep3	zoonomia_orthologs	-	300000	epistemic	3	-
+union6_300000_epistemic_rep3	random,motif_shared_core,motif_ct_enriched,evoaug_paper2023,mutagenesis,zoonomia_orthologs	-	300000	epistemic	3	-
