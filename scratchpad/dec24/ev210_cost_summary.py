@@ -31,14 +31,22 @@ def jsonl(path: Path) -> list[dict]:
     return out
 
 
-def minutes(rec: dict) -> float | None:
-    """`train_minutes` is written by our adapter into diagnostics; find it wherever it sits."""
-    for key in ("diagnostics", "result", "performance"):
-        d = rec.get(key)
-        if isinstance(d, dict) and d.get("train_minutes") is not None:
-            return float(d["train_minutes"])
-    if rec.get("train_minutes") is not None:
-        return float(rec["train_minutes"])
+def minutes(rec) -> float | None:
+    """Our adapter reports `train_minutes` under diagnostics, and evoloop nests a run record
+    several levels deep. Search for the key rather than assuming a path, so this keeps working
+    when the record layout changes."""
+    if isinstance(rec, dict):
+        if isinstance(rec.get("train_minutes"), (int, float)):
+            return float(rec["train_minutes"])
+        for v in rec.values():
+            found = minutes(v)
+            if found is not None:
+                return found
+    elif isinstance(rec, list):
+        for v in rec:
+            found = minutes(v)
+            if found is not None:
+                return found
     return None
 
 
@@ -56,7 +64,8 @@ for arg in sys.argv[1:]:
     agents = s.get("agents", {})
     dollars = float(agents.get("dollars") or 0)
     per = dollars / spent if spent else float("nan")
-    mins = [m for m in (minutes(r) for r in jsonl(d / "models.jsonl")) if m is not None]
+    records = jsonl(d / "runs.jsonl") + jsonl(d / "models.jsonl")
+    mins = [m for m in (minutes(r) for r in records) if m is not None]
     med = f"{st.median(mins):.1f}" if mins else "-"
     ended = (s.get("ended") or "")[:60]
     print(

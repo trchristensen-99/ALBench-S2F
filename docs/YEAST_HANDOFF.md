@@ -31,6 +31,13 @@ python -m albench.arch_search.arch_autoresearch --task yeast \
   --max_params 4000000 --elites 0 --requeue --resume
 ```
 
+There is a **second, independent architecture search** you can run on the same corpus with the
+same trainer: evoloop (open source, MIT, `https://github.com/cameo-db/evoloop`). It is the loop
+the strongest models on the human version of this task came out of, and running two different
+*algorithms* is the one search-side axis worth buying ([§1.1](#11-loop-shape-does-not-matter-corpus-does)).
+`evoloop_search/README.md` is our adapter and its setup; [§4.5](#45-running-both-loops) is what to
+run on 4 GPUs versus 40, what each design costs, and what to cut first.
+
 **Data.** Single-condition bulk, validation and test: Random Promoter DREAM Challenge 2022,
 Zenodo 10633252 (doi:10.5281/zenodo.10633252), cluster
 `/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/`. The glucose/glycerol condition
@@ -535,7 +542,9 @@ Steps 1-3 of the original list are **done** (§3.1), so the order of work is now
 3. **Pick the quality floor from the yeast validation distribution**, not by copying 0.95 from
    K562. The reference point: a 2-epoch smoke of DREAM-RNN on 30k reaches validation r 0.43,
    and the oracle itself reaches 0.9647 on the DREAM test set.
-4. **Then search.** Vary corpus, then size. No loop-shape arms.
+4. **Then search.** Vary corpus, then size. No loop-shape arms. If the machine has the room,
+   run the second *algorithm* rather than a second shape of the first
+   ([§4.5](#45-running-both-loops)).
 
 Still open before step 4 can cover the arm you most want: there is no yeast `genomic`
 reservoir (§3.2c), so a reservoir comparison is currently `random` plus four generated
@@ -634,6 +643,107 @@ tools read yeast cells unchanged. Until `ar195_verify` is taught the `task` fiel
   Δ against the **replicate** floor, not against within-cell pairs.
 - An accuracy-per-parameter table exists, and the recommended student is the lightest model within
   noise of the best, not the best.
+
+---
+
+## 4.5 Running both loops
+
+There are **two** architecture searches you can run on this problem, and running both is the one
+search-side thing our measurements say is worth buying.
+
+| | our loop | evoloop |
+|---|---|---|
+| what it is | `albench/arch_search/arch_autoresearch.py` | an open-source AutoResearch loop, `https://github.com/cameo-db/evoloop` (MIT, © 2026 Peter Koo); docs at `https://evoloop.readthedocs.io` |
+| how it proposes | 1,594 distinct ideas across 1,611 models: ~100% new approaches, ~0% refinement | lineages / MAP-Elites / tournament / Pareto / hill climbing, with an analyst and a strategist steering between new designs and edits |
+| how to run it | [§4.2](#42-running-the-loop) | `evoloop_search/README.md`, which is our adapter for it |
+| what trains the design | `albench.yeast.harness.train_student` | **the same function** — that is the point |
+
+[§1.1](#11-loop-shape-does-not-matter-corpus-does) measured loop *shape* at −0.0005 against a
+replicate baseline, so width/depth/elites/persona arms are a spent axis. Two different
+**algorithms** are not that: in the reference search on the human version of this task every one
+of the top 20 designs was 4–12 single-change edits deep from a seed, while all 26 of its
+from-scratch attempts came out `worse` or `no_change`. Refinement is the half of a search our loop
+has never run. Whether it pays here is open, and it is answerable for the price of one search.
+
+**Run them as two independent instances**, not as one experiment with a switch: separate folders,
+separate run names, the same corpus, the same validation cache, the same allowance and the same
+quality floor. Both write the bench33 artefact layout, so `ar195_truncation` / `ar195_axes` /
+`ar195_diversity` read the two side by side with no conversion step ([§4.3](#43-analysis-in-the-order-it-should-be-run)).
+
+### What a design costs
+
+Per design, the GPU cost is **the same for both loops by construction**, because the evoloop
+evaluator calls our trainer. So one number sizes both:
+
+| | measured |
+|---|---|
+| our loop, one human model at D=300k | **~120 min on an H100**, ~585 min on a V100 |
+| the scaling that produced it | budget ∝ `D^0.87`; 45 H100-minutes at D=100k; GPU factors H100 1.0 / V100 5.0 / MIG 8.0 (`albench/core/time_budget.py`) |
+| yeast | **not measured.** ~10× mammalian per sequence, from a base of 600k rather than 300k. [§1.5](#15-time-caps-must-scale-with-d-and-with-the-gpu) says to re-measure the constants with `scripts/analysis/cap_audit.py` before you size anything, and that is the first thing to do here too |
+
+evoloop costs agent dollars on top. Measured on five real agent-backed searches of exactly this
+kind on our cluster (`scratchpad/dec24/ev210_cost_summary.py` re-reads them):
+
+| run | evaluations | agent calls | agent cost | per design |
+|---|---|---|---|---|
+| `evo_cc24` | 24 | 39 | $9.23 | $0.38 |
+| `evo_cc24_r2` | 24 | 30 | $10.87 | $0.45 |
+| `evo_cc24_r3` | 24 | 29 | $10.44 | $0.43 |
+| `evo_lin24` | 24 | 29 | $9.16 | $0.38 |
+| `evo_cc52` | 49 of 52 | 59 | $21.01 | $0.43 |
+
+So **$0.38–0.45 per design, about $40 per 100** — small beside the GPU time, and capped by
+`budget.model_dollars`, which pauses the search rather than overrunning. `evoloop plan` estimates
+it before you confirm; the estimate is documented as right to within about a factor of two.
+
+**The binding constraint in all five runs was the LLM quota, not the GPUs.** `evo_cc52` stopped at
+49 of its 52 evaluations with *"agent calls are paused for the account's limit — You've hit your
+session limit · resets 2:20pm"*. This changes how you parallelise: GPUs are not what limits an
+evoloop search, one controller writing designs is. Two consequences —
+
+- Give evoloop **fewer GPU slots than you think it needs** and spend the rest on our loop, which
+  has no agent in its critical path between rounds.
+- If both loops draw on the same Claude subscription they contend for *agent calls*, not GPUs.
+  Stagger their starts, or point one at an API key of its own.
+
+### Capacity tiers
+
+Pick the row that matches the machine you have. `H` is the measured per-design hours from
+`cap_audit.py` on *your* GPU; wall-clock per search is roughly `evaluations × H / GPUs`, plus
+queue time and (for evoloop) agent latency.
+
+| GPUs | what to run | evaluations each | what you can conclude |
+|---|---|---|---|
+| **~4** | **our loop only**, one corpus, plus 2–3 replicate cells of one configuration | 24–40 | the replicate noise floor, and an accuracy-per-parameter table. Not a corpus comparison and not an algorithm comparison |
+| **~8–12** | both loops on **one** corpus, same budget, plus 2 replicate cells of each | 24 each | whether the two searches find models that fail differently — the algorithm question, with a floor under it |
+| **~40** | both loops × **2 corpora** × 2–3 replicate seeds | 24–60 each | the corpus axis (the −0.2527 one) *and* the algorithm axis, each with its own replicate floor |
+
+**What to cut first, in order.** Cutting from the top of this list costs you the least:
+
+1. **Loop-shape arms.** Already zero. Keep them there.
+2. **Extra sizes of the same corpus** (−0.0533) before extra corpora (−0.2527). Size is the
+   cheaper half of the same effect.
+3. **Evaluations per search.** All four of our 24-evaluation runs had a family established by the
+   end; 24 is a usable search, 12 is not.
+4. **The second algorithm.** Cut evoloop before you cut the replicate cells — a comparison with no
+   floor under it is not a result, and [§1.2](#12-the-baseline-matters-more-than-the-effect) is
+   where we published a false positive by doing exactly that.
+
+**Never cut:** the replicate baseline, the quality floor ([§1.3](#13-a-quality-floor-is-mandatory-not-hygiene) —
+without one, the most "complementary" models are simply the unconverged ones), or the length of
+the anneal. A one-cycle schedule stopped before it anneals is not a cheap run, it is an
+uninterpretable one.
+
+### Two things that bite when evoloop is set up
+
+- **One environment, or two.** evoloop's controller needs only `pyyaml`; the evaluator needs this
+  repository and torch. The simplest arrangement is to `pip install -e` evoloop into the same
+  environment the students train in. If you keep them apart, the site file's `setup:` lines must
+  activate the **training** environment, because that is what runs `python adapter/run.py`.
+- **The yeast evaluator does not resume.** `train_student` keeps no checkpoint, so a preempted job
+  is lost work rather than paused work. Give yeast jobs a time limit that fits a whole run and keep
+  the yeast search off preemptible queues. (The K562 evaluator does resume, so a short limit there
+  is the better choice — it starts sooner on a busy cluster.)
 
 ---
 
@@ -1049,6 +1159,11 @@ albench/yeast/                     THE YEAST PACKAGE -- start here
 scripts/yeast/
   build_yeast_corpus.py            nested corpora + validation set from measurements (CPU)
   bench33_yeast.py                 the yeast student harness CLI
+evoloop_search/                    THE SECOND LOOP (§4.5) -- our adapter, not a copy of evoloop
+  README.md                        provenance, licence, install, setup, and what it will not do
+  site.example.yaml                a commented site-file template for YOUR scheduler
+  yeast/{task.md,brief.yaml,base/model.py,adapter/run.py}    the yeast search folder
+  k562/{task.md,brief.yaml,base/model.py,adapter/run.py}     the human sibling
 tests/test_yeast_standard.py       the encoder, asserted against data/yeast.py and the oracle
 
 albench/core/paths.py              asset table, now including 8 yeast assets
@@ -1083,6 +1198,8 @@ scratchpad/dec24/                  the Dec-24 yeast unblocking work
   yd202_build_corpus.sbatch        the corpus build that produced outputs/yeast_corpus
   yd203_yeast_smoke.sbatch         the end-to-end yeast run (§3.3)
   yd203_check.py                   reads the artefacts and refuses to accept their existence
+  ev210_evoloop_package_check.sbatch   the evoloop scaffold from a clean checkout, on CPU (§4.5)
+  ev210_cost_summary.py            what our agent-backed evoloop searches really cost (§4.5)
 scratchpad/dec23/ar195_{verify,axes,diversity,truncation}.py   the analysis tools of §1
 scratchpad/nov25/ac61_start300k.sbatch     the "from the full base" reference arm (§5.1)
 scratchpad/nov25/{build_mix_pool,retrain_top8}.py, make_stage{B,C}_manifest.py,
