@@ -34,6 +34,37 @@ YEAST_SETS = {
 }
 
 
+def _panel_r(d: Path, npz_name: str) -> dict[str, float]:
+    """Per-class Pearson from the cell's own arrays.
+
+    The two harnesses record the panel differently. `bench33_yeast.py` writes the scores into
+    the meta's `report`; the architecture loop writes only `test_pred_<class>` arrays and
+    leaves the scoring to the analysis stage. Recomputing from `labels.npz` + the prediction
+    arrays works for both, and it is the stronger check anyway: a score copied out of a meta
+    says what the writer believed, a score recomputed from the arrays says what is in them.
+    """
+    lab = d / "labels.npz"
+    f = d / npz_name
+    if not (lab.exists() and f.exists()):
+        return {}
+    L, Z = np.load(lab, allow_pickle=True), np.load(f, allow_pickle=True)
+    out = {}
+    for k in Z.files:
+        if not k.startswith("test_pred_") or k.startswith("fwd_"):
+            continue
+        cls = k[len("test_pred_") :]
+        y = L.get(f"oracle_{cls}")
+        if y is None:
+            continue
+        a, b = np.asarray(Z[k], float).ravel(), np.asarray(y, float).ravel()
+        n = min(len(a), len(b))
+        a, b = a[:n], b[:n]
+        m = np.isfinite(a) & np.isfinite(b)
+        if m.sum() >= 8 and a[m].std() and b[m].std():
+            out[cls] = float(np.corrcoef(a[m], b[m])[0, 1])
+    return out
+
+
 def check_dir(d: Path) -> list[str]:
     errs = []
     metas = sorted(d.glob("*_meta.json"))
@@ -47,31 +78,37 @@ def check_dir(d: Path) -> list[str]:
         il = j.get("input_length") or j.get("hparams", {}).get("input_length")
         if il != 150:
             errs.append(f"{tag}: input_length={il}, expected 150")
-        rep = j.get("report", {})
-        sets = {k[len("test_") :] for k in rep if k.startswith("test_")}
-        if sets & K562_SETS - {"genomic"}:
+        npz_name = m.name.replace("_meta.json", ".npz")
+        rep = {k[5:]: v for k, v in j.get("report", {}).items() if k.startswith("test_")}
+        scored = _panel_r(d, npz_name) or rep
+        sets = set(scored)
+        if sets & (K562_SETS - {"genomic"}):
             errs.append(f"{tag}: scored on HUMAN sets {sorted(sets & K562_SETS)}")
         if not (sets & YEAST_SETS):
             errs.append(f"{tag}: scored on no yeast eval class (sets={sorted(sets)})")
         vr = j.get("val_pearson")
         if vr is None or not np.isfinite(vr):
             errs.append(f"{tag}: val_pearson={vr}")
-        npz = m.parent / m.name.replace("_meta.json", ".npz")
+        npz = d / npz_name
         if npz.exists():
             z = np.load(npz)
             for k in z.files:
                 a = np.asarray(z[k], np.float64)
                 if a.size and (not np.isfinite(a).all() or a.std() == 0):
                     errs.append(f"{tag}: {k} is constant or non-finite (sd={a.std():.3g})")
-        print(
-            f"  {tag}: task={j.get('task')} L={il} params={j.get('n_params')} "
-            f"val_r={vr:.4f} "
-            + " ".join(
-                f"{k[5:]}={v:.4f}"
-                for k, v in sorted(rep.items())
-                if k.startswith("test_") and isinstance(v, float)
-            )
-        )
+        roles = {
+            "in_distribution": ["random"],
+            "extrapolation": ["native_genomic"],
+            "motif_rearrangement": ["motif_tiling", "motif_perturbation"],
+            "activity_extremes": ["high_expression", "low_expression"],
+            "hard": ["challenging"],
+            "variant_effect": ["snv"],
+        }
+        print(f"  {tag}: task={j.get('task')} L={il} params={j.get('n_params')} val_r={vr:.4f}")
+        for role, cls in roles.items():
+            got = [f"{c}={scored[c]:.4f}" for c in cls if c in scored]
+            if got:
+                print(f"      {role:<20} " + "  ".join(got))
     return errs
 
 

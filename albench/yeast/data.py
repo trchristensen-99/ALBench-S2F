@@ -128,9 +128,7 @@ def load_validation(path: str | Path | None = None, train_seqs=None):
     return seqs, y, {"path": str(p), "label_id": stamp, "n": len(seqs), "n_train_overlap": 0}
 
 
-#: The DREAM test classes, in the order the panel reports them. ``challenging`` and the three
-#: paired classes are the discriminating ones; ``random`` is the easy end of the panel and a
-#: student that is good only there has learned the bulk distribution and nothing else.
+#: The DREAM test classes, in the order the panel reports them.
 PANEL_CLASSES = (
     "random",
     "native_genomic",
@@ -141,6 +139,42 @@ PANEL_CLASSES = (
     "motif_perturbation",
     "motif_tiling",
 )
+
+#: What each class MEANS, in the human panel's vocabulary, so the two organisms line up.
+#:
+#: THE IN-DISTRIBUTION AXIS IS INVERTED RELATIVE TO HUMAN, and this is the single most likely
+#: misreading for anyone arriving from the human side. In human the training corpus is genomic
+#: and random sequence is the extrapolation. **In yeast the training corpus IS random
+#: promoters**, so ``random`` is the in-distribution reference -- it plays the role human
+#: ``genomic`` plays -- and ``native_genomic`` is the extrapolation. A panel read the human way
+#: round reports the easy class as hard and the hard class as easy.
+#:
+#: Measured on a yeast student trained on 1M rows, which is the profile to expect:
+#:
+#:     random              0.9147   in-distribution, and the one that saturates
+#:     motif_tiling        0.9077
+#:     motif_perturbation  0.8984
+#:     (all)               0.8869
+#:     challenging         0.7950   headroom
+#:     native_genomic      0.7530   headroom; this is the EXTRAPOLATION endpoint
+#:     low_expression      0.4212   headroom
+#:     high_expression     0.1237   does NOT improve with more random training data
+#:
+#: So ``high_expression`` and ``low_expression`` are where the interesting movement is, and
+#: ``random`` is the one that will stop discriminating first. "Motif rearrangement" is the
+#: PI's name for the human study's old "designed" category; it is used here so the categories
+#: match across organisms.
+PANEL_ROLES: dict[str, tuple[str, ...]] = {
+    "in_distribution": ("random",),
+    "extrapolation": ("native_genomic",),
+    "motif_rearrangement": ("motif_tiling", "motif_perturbation"),
+    "activity_extremes": ("high_expression", "low_expression"),
+    "hard": ("challenging",),
+    "variant_effect": ("snv",),
+}
+
+#: class -> role, the inverse of PANEL_ROLES.
+PANEL_ROLE_OF: dict[str, str] = {c: r for r, cs in PANEL_ROLES.items() for c in cs}
 
 
 def load_eval_panel(
@@ -153,11 +187,15 @@ def load_eval_panel(
     real MAUDE expression values, not an oracle's opinion -- the yeast oracle is scored on
     exactly these, so scoring students on them puts student and oracle on one scale.
 
+    Read ``PANEL_ROLES`` before interpreting any of it: the in-distribution axis is inverted
+    relative to human, because the yeast training corpus is random promoters.
+
     What it is NOT, and the handoff should say so rather than imply otherwise:
 
     * There is **no out-of-distribution set** matching the human ``ood`` endpoint, which is
-      the human study's most discriminating and most variable one. ``challenging`` and the
-      designed high/low classes are the nearest thing and they are not the same thing.
+      the human study's most discriminating and most variable one. ``native_genomic`` is the
+      extrapolation endpoint here, and at n=578 it is small; ``challenging`` and the activity
+      extremes are the other places with headroom. None of them is the human ``ood`` set.
     * The classes **overlap** (motif-perturbation references are themselves random sequences),
       so the panel's columns are not independent and their average is not a mean over disjoint
       data.
