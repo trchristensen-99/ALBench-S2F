@@ -115,8 +115,16 @@ def train_student(
     save_weights: bool = False,
     channels: int = CHANNELS,
     log=print,
+    on_epoch: Callable[[int, float, float], Any] | None = None,
 ) -> dict:
-    """Train one student; write ``{name}.npz`` and ``{name}_meta.json``; return the meta."""
+    """Train one student; write ``{name}.npz`` and ``{name}_meta.json``; return the meta.
+
+    ``on_epoch(epoch_index, val_pearson, best_so_far)`` is called after every validation pass
+    and may return ``"stop"`` to end training at the best epoch so far. It exists so an outer
+    search can run its own early-stopping ladder -- evoloop's, in ``evoloop_search/yeast`` --
+    without that search having to reimplement this trainer and thereby make its results
+    incomparable with ours. Returning anything else continues.
+    """
     import torch
     import torch.nn.functional as F
 
@@ -183,7 +191,7 @@ def train_student(
             out.append(model(xb.to(dev)).float().cpu())
         return torch.cat(out).numpy() if out else np.zeros(0, np.float32)
 
-    best, best_state, best_ep, hist = -2.0, None, -1, []
+    best, best_state, best_ep, hist, stopped = -2.0, None, -1, [], False
     for ep in range(epochs):
         model.train()
         perm = torch.randperm(n_tr)
@@ -221,6 +229,12 @@ def train_student(
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
         elif recipe.get("patience") and ep - best_ep >= recipe["patience"]:
             break
+        # After the best-epoch bookkeeping, so a caller that stops here still gets the best
+        # weights rather than the last ones.
+        if on_epoch is not None and on_epoch(ep, r, best) == "stop":
+            log(f"{name}: stopped at epoch {ep + 1} by the caller; best was epoch {best_ep + 1}")
+            stopped = True
+            break
     if best_state is None:
         raise RuntimeError(f"{name}: no finite validation Pearson in {epochs} epochs")
     model.load_state_dict(best_state)
@@ -255,6 +269,10 @@ def train_student(
         "val_cache": val_meta,
         "best_epoch": best_ep + 1,
         "cap_hit": False,
+        # A run an outer search ended early is NOT a converged run, and §1.5 of the yeast
+        # handoff is a whole section about comparing one with the other by accident.
+        "stopped_by_caller": stopped,
+        "epochs_run": len(hist),
         "val_pearson": report["val_pearson"],
         "val_pearson_forward_only": pearson(preds["fwd_val_pred"], yva),
         "report": report,

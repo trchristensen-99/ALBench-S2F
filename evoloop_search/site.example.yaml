@@ -1,0 +1,72 @@
+# A template evoloop site file: what YOUR machine is, not what ours is.
+#
+# Copy it to ~/.config/evoloop/site.yaml (or to site.yaml inside the search folder, which
+# wins over it), then replace every value. `evoloop site --detect` drafts most of this by
+# asking the scheduler -- it submits nothing -- and leaves you the three things a machine
+# cannot report: the account to charge, how your environment is activated, and which queues
+# to avoid.
+#
+# Where evoloop looks, in order:
+#   1. site.yaml in the search folder
+#   2. the file named by $EVOLOOP_SITE  (`none` switches site files off)
+#   3. ~/.config/evoloop/site.yaml
+
+name: my-cluster
+
+compute:
+  scheduler: slurm            # or `local` to run designs as processes inside one allocation
+
+  # One job per design, submitted as GPUs come free. A one-GPU job starts sooner on a busy
+  # cluster than a job that wants eight at once.
+  allocation: per_design
+  partition: gpu
+
+  # In order of preference, each with the room it has; a design goes to the first with space.
+  # If your site's QoS tiers are independent counters, a search can hold slots in all of them
+  # at once -- which is where most of the throughput on a shared machine comes from.
+  qos:
+    - {name: normal, max_jobs: 8}
+    - {name: low}
+
+  gpus_per_job: 1
+  gpu_type: null              # or e.g. a100/h100; see the note below before setting it
+  cpus_per_job: 8
+  mem_gb: 64
+
+  # The yeast evaluator does NOT resume: `albench.yeast.harness.train_student` checkpoints
+  # nothing, so a job killed mid-training is lost work, not paused work. Ask for a limit that
+  # fits a whole training run of `evaluation.allowance` epochs on your slowest GPU, and do not
+  # use a preemptible queue for the yeast search. The K562 evaluator does resume, so there a
+  # short limit is the better choice.
+  time_limit: "12:00:00"
+
+  setup:                      # shell lines run first inside every job
+    - "module load cuda/12"
+    - "source /path/to/your/venv/bin/activate"
+    - "export ALBENCH_REPO=/path/to/ALBench-S2F"
+    - "export PYTHONPATH=$ALBENCH_REPO:$ALBENCH_REPO/experiments"
+    # The corpus and validation cache the evaluator trains on. Absolute paths on YOUR machine.
+    - "export EVO_CORPUS=/path/to/outputs/yeast_corpus/random_d600000.npz"
+    - "export EVO_VAL=/path/to/outputs/yeast_corpus/val_dream20k.npz"
+    # Scratch, so a compute node does not write into a home directory it may not have.
+    - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp"
+    - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp"
+
+  extra_sbatch:
+    - "--account=your_account"
+    # On some sites a TYPED --gres (gres/gpu:h100) is charged against BOTH the per-type job
+    # counter and the untyped one, so asking for the type halves how many jobs you may hold.
+    # Pinning the hardware with a constraint instead touches no GRES accounting. Check your
+    # own site before copying either form.
+    # - "--constraint=h100"
+
+rules:
+  # Free text, printed at the top of every plan, for you and your agent. Not enforced by code.
+  - "Run `evoloop run` with the scheduler's bin on PATH: the controller shells out to the
+     submit command itself, and the `setup:` lines above are exported inside the job and
+     cannot fix the controller's own environment."
+  - "Never install packages from inside a job; install from the login node."
+
+forbid:
+  qos: []                     # names that are never used, e.g. a QoS that preempts others
+  partition: []

@@ -1,0 +1,83 @@
+# The brief: the scope of one evoloop search over yeast student architectures.
+#
+# This is a STARTING POINT, not a confirmed brief. Fields left empty are asked by
+# `evoloop setup`, which takes them from the skill, the autonomy level, the run type, the
+# budget guidance or the default -- `evoloop plan` shows which. Three are deliberately left
+# empty because filling them from our numbers would be wrong on your data; each says why.
+#
+# Nothing runs until `evoloop brief <dir> --confirm "Your Name"`.
+
+objective:
+  goal: Find yeast promoter architectures that, stacked as an ensemble, match or beat a tuned
+    DREAM-RNN ensemble on held-out expression at a fixed corpus, while staying light. The
+    comparison against the ALBench AutoResearch loop is the point, so the data, the training
+    harness, the input standard and the evaluation budget are held identical between the two
+    and only the search differs.
+  metric: val_pearson
+  direction: maximize
+  # Lighter students are the priority: corr(parameters, validation r) = -0.057 on our wave,
+  # and the best accuracy-per-parameter was 0.9662 at 1.59M against 0.9729 at 16.2M. Raise
+  # this only if you have a reason, and report accuracy per parameter alongside accuracy.
+  constraints:
+    - parameters <= 4000000
+
+run:
+  type: explore_then_exploit
+  description: ''
+  skill: model-performance
+
+budget:
+  # Sized for a tier-2 machine (§4.5 of docs/YEAST_HANDOFF.md). A smaller machine should cut
+  # evaluations before it cuts the schedule: a truncated design is not a cheap design, it is
+  # an uninterpretable one.
+  evaluations: 60
+  model_dollars: null        # `evoloop plan` estimates it; set the cap from that estimate
+  wall_clock_hours: null
+
+evaluation:
+  # Epochs. The adapter REPLACES the recipe's epoch count with this rather than capping it,
+  # because a one-cycle schedule cut off before it anneals is a truncated run, not a short
+  # one (yeast handoff §1.5).
+  allowance: 150
+  allowance_unit: epochs
+  # EMPTY ON PURPOSE. The run-to-run spread of this score on YOUR corpus. Ours is a human
+  # number (0.008) and does not transfer; measure it with replicate runs of one configuration
+  # that differ only in seed, which §1.2 of the handoff says you need as a denominator anyway.
+  noise: null
+  quick_check: null
+  metrics:
+    val_pearson: 'Pearson r against measured expression on the held-out validation split'
+  test_metrics:
+    test_random: 'Pearson r on the random-promoter test class (the headline held-out number)'
+
+baseline:
+  mode: train      # trains the unchanged base/model.py inside the search, as design 0
+
+compute:
+  # EMPTY ON PURPOSE: your machine, not ours. `evoloop site --detect` drafts the rest, and
+  # evoloop_search/site.example.yaml is a commented template.
+  scheduler: null
+  gpus: null
+
+agents:
+  backend: null    # `claude_code` or `api`; use `stub` for the free dry run first
+
+space:
+  forbidden: []
+  must_keep: []
+
+data:
+  name: Random Promoter DREAM Challenge 2022, S. cerevisiae, 80 bp variable region in the
+    fixed promoter construct; measured expression
+  accession: 'Zenodo 10633252 (doi:10.5281/zenodo.10633252)'
+  preprocessing: the 150 bp DREAM window at 4 channels (albench/yeast/standard.py)
+  splits: a nested corpus built by scripts/yeast/build_yeast_corpus.py; validation is a
+    held-out slice of the DREAM validation split with measured labels; the DREAM test set by
+    class is the eval panel and is excluded from every corpus by construction. There are no
+    chromosomes here, so the split is random held-out and must be described as such.
+
+depositor:
+  name: null
+  orcid: null
+  lab: null
+  institution: null

@@ -1,0 +1,65 @@
+# The brief: the scope of one evoloop search over human K562 student architectures.
+#
+# The sibling of evoloop_search/yeast/brief.yaml; read that one's comments, they apply here
+# too. Empty fields are asked by `evoloop setup`; nothing runs until
+# `evoloop brief <dir> --confirm "Your Name"`.
+
+objective:
+  goal: Find architectures that, stacked as an ensemble, match or beat a tuned MPRA-LegNet
+    ensemble on held-out genomic MPRA activity at a fixed dataset size. The comparison against
+    the ALBench AutoResearch loop is the point, so the data, the training harness, the input
+    standard and the budget are held identical and only the search differs.
+  metric: val_pearson_genomic
+  direction: maximize
+  constraints:
+    - parameters <= 4000000
+
+run:
+  type: explore_then_exploit
+  description: ''
+  skill: model-performance
+
+budget:
+  evaluations: 60
+  model_dollars: null
+  wall_clock_hours: null
+
+evaluation:
+  allowance: 800
+  allowance_unit: steps
+  # 0.008 is the single-run spread MEASURED on this human setting (AutoResearch variance,
+  # Oct 19). It is a human number: do not carry it to another organism or another corpus.
+  noise: 0.008
+  quick_check: null
+  metrics:
+    val_pearson_genomic: 'Pearson r on the validation split of the genomic pool'
+  test_metrics:
+    test_pearson_genomic: 'Pearson r on the held-out test sets'
+
+baseline:
+  mode: train
+
+compute:
+  scheduler: null
+  gpus: null
+
+agents:
+  backend: null
+
+space:
+  forbidden: []
+  must_keep: []
+
+data:
+  name: Gosai 2024 K562 episomal MPRA, 200 bp inserts, oracle_v3 ensemble labels
+  accession: null
+  preprocessing: the 240 bp input standard (albench/arch_search/harness_standard.py)
+  splits: a nested pool under outputs/grid_pools/k562_nested; 10% held out as validation with
+    a fixed seed, identical across designs; chr7/13 test and chr19/21/X validation chromosomes
+    excluded upstream
+
+depositor:
+  name: null
+  orcid: null
+  lab: null
+  institution: null
