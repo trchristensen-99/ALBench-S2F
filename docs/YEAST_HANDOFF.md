@@ -644,9 +644,7 @@ tools read yeast cells unchanged. Until `ar195_verify` is taught the `task` fiel
 - An accuracy-per-parameter table exists, and the recommended student is the lightest model within
   noise of the best, not the best.
 
----
-
-## 4.5 Running both loops
+### 4.5 Running both loops
 
 There are **two** architecture searches you can run on this problem, and running both is the one
 search-side thing our measurements say is worth buying.
