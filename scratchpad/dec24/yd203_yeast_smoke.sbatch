@@ -12,17 +12,20 @@
 # tested: --task yeast without --val_cache, and --task yeast with the human --flank_ctx.
 # Both must exit non-zero with the explanation, and the job fails if either succeeds.
 #
-# ONE short GPU slice. The architecture wave owns the rest; this takes a single card on
-# slow_nice (lowest priority, untyped gres: the typed form charges a per-type counter while
-# MaxJobsPU=40 is what binds) for a few minutes, not a full training run.
+# ONE MIG SLICE, not a card. The architecture wave owns every full GPU: slow_nice sits at its
+# MaxJobsPU of 40 and default at its 8, so a job there would only pend. migq's 28 H100-NVL
+# 1g.12gb slices are otherwise idle and a smoke test is exactly what they are for -- 3 to 6
+# times slower than a full H100 and completely out of the wave's way. migq refuses the `mig`
+# QOS itself (probed 2026-11-08), so the QOS is `fast`, which has job slots free; the slice's
+# gres is its own TRES counter, so it does not charge fast's h100=2 cap.
 #SBATCH --job-name=yd203
-#SBATCH --partition=gpuq
+#SBATCH --partition=migq
 #SBATCH --account=cshlsbs
-#SBATCH --qos=slow_nice
-#SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --time=02:00:00
+#SBATCH --qos=fast
+#SBATCH --gres=gpu:nvidia_h100_nvl_1g.12gb:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=40G
+#SBATCH --time=04:00:00
 #SBATCH --output=/grid/koo/home/christen/nov25_extra/logs/yd203_%j.log
 set -uo pipefail
 REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F
@@ -71,7 +74,7 @@ export AL_RC_MODE=${AL_RC_MODE:-avg}
   --task yeast --reservoir_cache "$CORPUS" --D 30000 \
   --val_cache "$VAL" --out_dir "$OUT/cell_yeast_smoke" \
   --rounds 1 --per_round 1 --max_params 4000000 --elites 0 \
-  --model_max_min 6 2>&1 | tail -40
+  --model_max_min 20 2>&1 | tail -40
 [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL: arch loop"; fail=1; }
 
 echo "############ 4. WHAT WAS WRITTEN ############"
