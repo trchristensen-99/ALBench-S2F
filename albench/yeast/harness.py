@@ -1,0 +1,303 @@
+"""Train one yeast student and score it on the yeast eval panel.
+
+This is the yeast sibling of ``scripts/program_oct22/bench33_legnet.py``. The human harness
+is K562 from end to end -- a 200 bp insert, the 240 bp input standard, real *human* plasmid
+flanks, the V0c validation asset and 18 K562 eval sets -- and the differences a yeast student
+needs are not parameters it exposes. What is shared is the part worth sharing: the artefact
+layout.
+
+ARTEFACT LAYOUT IS THE POINT. A model directory holds ``labels.npz`` plus
+``r{seed:02d}_menu_{idx:03d}.npz`` / ``_meta.json`` with ``val_pred`` and ``test_pred_<set>``
+arrays, and meta keys ``val_pearson``, ``n_params``, ``best_epoch``, ``report``, ``history``,
+``train_time_sec``, ``gpu``, ``hparams``. Every analysis tool the handoff recommends
+(``ar195_verify``, ``ar195_truncation``, ``ar195_axes``, ``ar195_diversity``) is keyed on
+those, so writing them is what makes a yeast wave analysable with the tooling that already
+exists rather than with tooling someone has to write first.
+
+What differs from the human harness, deliberately:
+
+* input is the 150 bp DREAM window at 4 channels (``albench.yeast.standard``), no flank
+  context and no shift -- see that module for why each is not merely a different number;
+* validation is a held-out slice of the DREAM validation split with MEASURED labels;
+* the eval panel is the DREAM test set by class, also measured.
+
+Predictions are reverse-complement averaged, as the human students' are, and the forward-only
+predictions are kept as ``fwd_*`` so the two can be told apart afterwards.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+from albench.yeast.encoding import onehot, reverse_complement
+from albench.yeast.standard import CHANNELS, INPUT_LEN
+
+#: Reference architectures, by name. Each is a module exposing ``SOURCE``: Python source
+#: defining a ``Net(nn.Module)`` taking no constructor arguments -- the same contract the
+#: architecture loop's proposals obey, so a reference and a proposal are trained identically.
+REFERENCE_ARCHS = {
+    "dream_rnn": "albench.arch_search.dream_rnn_ref",
+    "dream_attn": "albench.arch_search.dream_attn_ref",
+    "legnet": "albench.arch_search.mpra_legnet_ref",
+}
+
+#: Training recipes. Deliberately few: §1.1 of the handoff measured loop/recipe shape at
+#: -0.0005 against corpus identity's -0.2527, so the recipe axis is not where yeast GPU time
+#: should go. These exist to have a converged default and a cheap one, not to be swept.
+RECIPES = {
+    "e60": dict(batch=1024, epochs=60, max_lr=0.01, wd=0.1),
+    "e150": dict(batch=1024, epochs=150, max_lr=0.01, wd=0.1),
+    "e300": dict(batch=1024, epochs=300, max_lr=0.01, wd=0.1),
+    "smoke": dict(batch=512, epochs=2, max_lr=0.01, wd=0.1),
+}
+
+
+def load_arch(name_or_path: str) -> tuple[str, Callable[[], Any]]:
+    """Return (source, factory) for a reference name or a path to a file defining ``Net``."""
+    if name_or_path in REFERENCE_ARCHS:
+        import importlib
+
+        src = importlib.import_module(REFERENCE_ARCHS[name_or_path]).SOURCE
+    else:
+        src = Path(name_or_path).read_text()
+    ns: dict[str, Any] = {}
+    exec(compile(src, f"<arch:{name_or_path}>", "exec"), ns)  # noqa: S102
+    if "Net" not in ns:
+        raise ValueError(f"{name_or_path} defines no class Net")
+    return src, ns["Net"]
+
+
+def pearson(a, b) -> float:
+    a, b = np.asarray(a, np.float64).ravel(), np.asarray(b, np.float64).ravel()
+    m = np.isfinite(a) & np.isfinite(b)
+    if m.sum() < 3 or a[m].std() == 0 or b[m].std() == 0:
+        return float("nan")
+    return float(np.corrcoef(a[m], b[m])[0, 1])
+
+
+def _atomic_savez(path: Path, **arrays) -> None:
+    tmp = Path(str(path).replace(".npz", f".tmp{os.getpid()}.npz"))
+    np.savez(tmp, **arrays)
+    os.replace(tmp, path)
+
+
+def save_labels(out_dir: Path, val_y, panel) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / "labels.npz"
+    if p.exists():
+        return
+    lab = {"val_labels": np.asarray(val_y, np.float32)}
+    lab.update({f"oracle_{k}": np.asarray(v[1], np.float32) for k, v in panel.items()})
+    _atomic_savez(p, **lab)
+
+
+def train_student(
+    *,
+    out_dir: Path,
+    name: str,
+    arch: str,
+    recipe: dict,
+    train_seqs,
+    train_y,
+    val_seqs,
+    val_y,
+    panel: dict[str, tuple[list[str], np.ndarray]],
+    seed: int,
+    seed_index: int,
+    corpus_meta: dict,
+    val_meta: dict,
+    save_weights: bool = False,
+    channels: int = CHANNELS,
+    log=print,
+) -> dict:
+    """Train one student; write ``{name}.npz`` and ``{name}_meta.json``; return the meta."""
+    import torch
+    import torch.nn.functional as F
+
+    t0 = time.time()
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"
+    src, Net = load_arch(arch)
+
+    torch.manual_seed(seed)
+    np.random.seed(seed % (2**32))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    model = Net().to(dev)
+    n_params = sum(p.numel() for p in model.parameters())
+
+    Xtr = onehot(train_seqs, channels)
+    ytr = np.asarray(train_y, np.float32)
+    n_out = 1 if ytr.ndim == 1 else ytr.shape[1]
+    Xva, yva = onehot(val_seqs, channels), np.asarray(val_y, np.float32)
+    v_out = 1 if yva.ndim == 1 else yva.shape[1]
+    if v_out != n_out:
+        # The human loop learned this one the expensive way: a 2-column run validated
+        # against a 1-column cache and every model died mid-training on a broadcast error.
+        raise SystemExit(
+            f"corpus has {n_out} label column(s), validation has {v_out}. A student cannot be "
+            f"selected on conditions it was not trained on."
+        )
+
+    xtr = torch.from_numpy(Xtr).to(dev)
+    ytr_t = torch.from_numpy(ytr).to(dev)
+    xva = torch.from_numpy(Xva).to(dev)
+
+    bs, epochs = recipe["batch"], recipe["epochs"]
+    n_tr = len(train_seqs)
+    steps_pe = max(1, -(-n_tr // bs))
+    opt = torch.optim.AdamW(
+        model.parameters(), lr=recipe["max_lr"] / 25, weight_decay=recipe.get("wd", 0.1)
+    )
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt,
+        max_lr=recipe["max_lr"],
+        three_phase=False,
+        total_steps=epochs * steps_pe,
+        pct_start=0.3,
+        cycle_momentum=False,
+    )
+    use_amp = dev.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
+    @torch.no_grad()
+    def predict(x, rc: bool, chunk: int = 4096):
+        model.eval()
+        out = []
+        for i in range(0, len(x), chunk):
+            xb = x[i : i + chunk]
+            if rc:
+                xb = torch.from_numpy(reverse_complement(xb.cpu().numpy())).to(dev)
+            out.append(model(xb).float().cpu())
+        return torch.cat(out).numpy()
+
+    best, best_state, best_ep, hist = -2.0, None, -1, []
+    for ep in range(epochs):
+        model.train()
+        perm = torch.randperm(n_tr, device=dev)
+        tl = []
+        for b in range(steps_pe):
+            ib = perm[b * bs : (b + 1) * bs]
+            if len(ib) == 0:
+                continue
+            xb = xtr[ib]
+            # Reverse complement with p .5, as the human harness does. There is no shift:
+            # the yeast variable region sits at a fixed distance from the TATA box, so
+            # sliding the window is a different construct, not an augmentation.
+            rcm = torch.rand(len(ib), device=dev) > 0.5
+            if rcm.any():
+                flipped = xb.clone()
+                sub = flipped[rcm]
+                sub = sub.flip(-1)
+                sub[:, :4] = sub[:, :4].flip(1)
+                flipped[rcm] = sub
+                xb = flipped
+            with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                pred = model(xb).float()
+                tgt = ytr_t[ib]
+                loss = F.mse_loss(pred.reshape(tgt.shape), tgt)
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+            tl.append(float(loss.item()))
+        r = pearson(predict(xva, rc=False), yva)
+        hist.append({"epoch": ep + 1, "train_loss": float(np.mean(tl)), "val_pearson": r})
+        if np.isfinite(r) and r > best:
+            best, best_ep = r, ep
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        elif recipe.get("patience") and ep - best_ep >= recipe["patience"]:
+            break
+    if best_state is None:
+        raise RuntimeError(f"{name}: no finite validation Pearson in {epochs} epochs")
+    model.load_state_dict(best_state)
+
+    preds: dict[str, np.ndarray] = {}
+    f, rv = predict(xva, rc=False), predict(xva, rc=True)
+    preds["val_pred"], preds["fwd_val_pred"] = (f + rv) / 2, f
+    report = {"val_pearson": pearson(preds["val_pred"], yva)}
+    for k, (seqs, y) in panel.items():
+        xk = torch.from_numpy(onehot(seqs, channels)).to(dev)
+        f, rv = predict(xk, rc=False), predict(xk, rc=True)
+        preds[f"test_pred_{k}"], preds[f"fwd_test_pred_{k}"] = (f + rv) / 2, f
+        report[f"test_{k}"] = pearson(preds[f"test_pred_{k}"], y)
+    # `test_pred` without a suffix is what the shared analysis tools read as "the" test set.
+    if "random" in panel:
+        preds["test_pred"] = preds["test_pred_random"]
+        preds["fwd_test_pred"] = preds["fwd_test_pred_random"]
+
+    meta = {
+        "arm": f"yeast_{arch}",
+        "task": "yeast",
+        "arch": arch,
+        "cfg": recipe.get("name", ""),
+        "D": n_tr,
+        "seed": seed,
+        "seed_index": seed_index,
+        "n_train": n_tr,
+        "n_params": n_params,
+        "n_out": n_out,
+        "pool": corpus_meta.get("path", ""),
+        "corpus": corpus_meta,
+        "val_cache": val_meta,
+        "best_epoch": best_ep + 1,
+        "cap_hit": False,
+        "val_pearson": report["val_pearson"],
+        "val_pearson_forward_only": pearson(preds["fwd_val_pred"], yva),
+        "report": report,
+        "history": hist,
+        "train_time_sec": time.time() - t0,
+        "gpu": gpu,
+        "model_id": name,
+        "hparams": {
+            "architecture": arch,
+            "optimizer": "AdamW",
+            "weight_decay": recipe.get("wd", 0.1),
+            "max_lr": recipe["max_lr"],
+            "schedule": "OneCycleLR pct_start 0.3",
+            "batch_size": bs,
+            "epochs": epochs,
+            "loss": "mse",
+            "precision": "fp16 autocast + GradScaler" if use_amp else "fp32",
+            "grad_clip": 1.0,
+            "augmentation": "reverse complement p .5 (no shift: see albench/yeast/standard.py)",
+            "input_length": INPUT_LEN,
+            "input_channels": channels,
+            "flank_ctx": "n/a (yeast standard: the 150 bp DREAM window)",
+            "selection": "best epoch by yeast validation Pearson (forward only)",
+        },
+        "arch_source_sha1": __import__("hashlib").sha1(src.encode()).hexdigest()[:16],
+        "pearson_note": "val/test_pred are reverse-complement averaged; fwd_* are forward only",
+        "saved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+    bad = [k for k, v in preds.items() if not np.isfinite(v).all() or float(np.abs(v).max()) > 1e3]
+    if bad:
+        raise RuntimeError(f"non-finite or exploded predictions on {bad[:3]}; not saved")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _atomic_savez(
+        out_dir / f"{name}.npz", **{k: np.asarray(v, np.float32) for k, v in preds.items()}
+    )
+    if save_weights:
+        import torch as _t
+
+        _t.save({k: v.cpu() for k, v in best_state.items()}, out_dir / f"{name}.pt")
+    tmp = out_dir / f"{name}_meta.json.tmp{os.getpid()}"
+    tmp.write_text(json.dumps(meta, indent=2, default=str))
+    os.replace(tmp, out_dir / f"{name}_meta.json")
+    log(
+        f"{name} arch={arch} D={n_tr:,} seed={seed}: best epoch {best_ep + 1} "
+        f"val {report['val_pearson']:.4f} "
+        + " ".join(f"{k}={report.get(f'test_{k}', float('nan')):.4f}" for k in panel)
+        + f" ({time.time() - t0:.0f}s, {gpu}, {n_params:,} params)"
+    )
+    return meta

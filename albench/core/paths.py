@@ -348,6 +348,198 @@ _add(
 )
 
 
+# ---------------------------------------------------------------------------
+# Yeast. Until Dec 2026 not one asset here was yeast, so `albench doctor` was silent about
+# the entire second half of the study and a missing yeast file surfaced as a bare
+# FileNotFoundError from inside an argparse default. Every yeast path in the repo was either
+# such a default (`data/yeast/train.txt`) or a literal in a scratchpad sbatch
+# (`/grid/koo/home/christen/...`), which is unusable to anyone without that filesystem.
+
+_add(
+    Asset(
+        key="yeast_train",
+        env_var="ALBENCH_YEAST_TRAIN",
+        default_relpath="yeast/train.txt",
+        description=(
+            "DREAM 2022 random-promoter training rows: 6,739,258 random 80-mers in the pTpA "
+            "construct with their measured expression, one `sequence<TAB>expression` row each."
+        ),
+        how_to_get=(
+            "Zenodo record 10633252 ('Random Promoter DREAM Challenge 2022'), file train.txt\n"
+            "        (725 MB): https://zenodo.org/records/10633252\n"
+            "        On the CSHL cluster it is already staged under data/yeast/ (which is "
+            "git-ignored)."
+        ),
+        required_by=("yeast corpus building", "yeast oracle training"),
+        repo_relpaths=("data/yeast/train.txt",),
+        fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/train.txt",),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_val_raw",
+        env_var="ALBENCH_YEAST_VAL_RAW",
+        default_relpath="yeast/val.txt",
+        description="DREAM 2022 validation rows, same format as yeast_train.",
+        how_to_get=(
+            "Zenodo record 10633252, file val.txt (81 MB): https://zenodo.org/records/10633252"
+        ),
+        required_by=("yeast validation set",),
+        repo_relpaths=("data/yeast/val.txt",),
+        fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/val.txt",),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_test",
+        env_var="ALBENCH_YEAST_TEST",
+        default_relpath="yeast/filtered_test_data_with_MAUDE_expression.txt",
+        description=(
+            "The 71,103-sequence DREAM 2022 test set with MAUDE expression. Every yeast number "
+            "in the study -- oracle and student -- is reported on these measured labels."
+        ),
+        how_to_get=(
+            "Zenodo record 10633252, file filtered_test_data_with_MAUDE_expression.txt (9 MB):\n"
+            "        https://zenodo.org/records/10633252"
+        ),
+        required_by=("yeast eval panel",),
+        repo_relpaths=("data/yeast/filtered_test_data_with_MAUDE_expression.txt",),
+        fallbacks=(
+            "/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/"
+            "filtered_test_data_with_MAUDE_expression.txt",
+        ),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_eval_classes",
+        env_var="ALBENCH_YEAST_EVAL_CLASSES",
+        default_relpath="yeast/eval_classes_v2.npz",
+        description=(
+            "Class map over the DREAM test set (random / native_genomic / high_expression / "
+            "low_expression / challenging / snv / motif_perturbation / motif_tiling) plus a "
+            "pair-preserving 10-fold assignment. This IS the yeast eval panel."
+        ),
+        how_to_get=(
+            "Built by `python scripts/build_yeast_eval_classes.py` from yeast_test and the\n"
+            "        test_subset_ids/ CSVs of Zenodo 10633252 (test_subset_ids.tar.gz). Takes "
+            "under a minute on CPU."
+        ),
+        required_by=("albench.yeast.data.load_eval_panel", "scripts/yeast/bench33_yeast.py"),
+        repo_relpaths=("data/yeast/eval_classes_v2.npz",),
+        fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/eval_classes_v2.npz",),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_oracle",
+        env_var="ALBENCH_YEAST_ORACLE_DIR",
+        default_relpath="yeast/oracle_dream_rnn_ye43",
+        description=(
+            "The yeast DREAM-RNN oracle: the ye43 rebuild, 10 folds x 12 epochs, "
+            "reverse-complement channel wired correctly, ensemble Pearson r 0.9647 on the "
+            "71,103 held-out DREAM test sequences. The ONLY competent yeast oracle -- the "
+            "AlphaGenome yeast oracle reaches r 0.61 on the same data and is not a second "
+            "opinion."
+        ),
+        how_to_get=(
+            "On the CSHL cluster: outputs/yeast_prod/fold_*_e12_prod/best_model.pt (found\n"
+            "        automatically). Elsewhere: copy that directory, or retrain with\n"
+            "        scripts/pipelines/yeast_oracle.sh (needs yeast_train and a GPU).\n"
+            "        Only needed to LABEL new sequences; a corpus built from measured DREAM\n"
+            "        rows needs no oracle at all."
+        ),
+        required_by=("scripts/build_pool.py --task yeast",),
+        repo_relpaths=("outputs/yeast_prod",),
+        fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_prod",),
+        is_dir=True,
+        must_contain=("fold_0_e12_prod",),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_val_cache",
+        env_var="ALBENCH_YEAST_VAL_CACHE",
+        default_relpath="yeast/corpus/val_dream20k.npz",
+        description=(
+            "The yeast validation set the architecture loop selects on: 20,000 held-out DREAM "
+            "validation rows with measured labels, disjoint from every corpus and from the "
+            "eval panel. Pass it as --val_cache; the loop's own default is human chr19/21/X."
+        ),
+        how_to_get=(
+            "Built by `python scripts/yeast/build_yeast_corpus.py --what val` from "
+            "yeast_val_raw.\n"
+            "        CPU only, under a minute."
+        ),
+        required_by=("albench.arch_search.arch_autoresearch --task yeast",),
+        repo_relpaths=("outputs/yeast_corpus/val_dream20k.npz",),
+        fallbacks=(
+            "/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_corpus/val_dream20k.npz",
+        ),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_corpus",
+        env_var="ALBENCH_YEAST_CORPUS",
+        default_relpath="yeast/corpus",
+        description=(
+            "Nested yeast training corpora, one .npz per strategy and size "
+            "(`{strategy}_d{D}.npz`). Nested means every size is a prefix of the next, so a "
+            "size comparison varies only the amount of data."
+        ),
+        how_to_get=(
+            "Built by `python scripts/yeast/build_yeast_corpus.py --what pool` from "
+            "yeast_train\n"
+            "        (measured labels, CPU only), or by scripts/build_pool.py --task yeast\n"
+            "        --oracle dream_rnn for generated reservoirs (needs a GPU and "
+            "yeast_oracle)."
+        ),
+        required_by=("scripts/yeast/bench33_yeast.py", "the yeast architecture search"),
+        repo_relpaths=("outputs/yeast_corpus",),
+        fallbacks=("/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_corpus",),
+        is_dir=True,
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_deboer_conditions",
+        env_var="ALBENCH_YEAST_DEBOER",
+        default_relpath="yeast/deboer_conditions",
+        description=(
+            "de Boer GPRA pTpA library measured in three carbon sources, and the sequence-wise "
+            "joins of pairs of them (pair_GluGly.tsv, 1,013,124 rows of "
+            "`sequence<TAB>glucose<TAB>glycerol`). The source of the two-condition target; "
+            "glucose/glycerol is the pair the study uses."
+        ),
+        how_to_get=(
+            "GEO series GSE104878 (de Boer et al., Nat Biotechnol 38:56-65, 2020). The three\n"
+            "        per-condition files are, byte for byte:\n"
+            "          Glu.txt.gz = GSE104878_20160609_average_promoter_ELs_per_seq_pTpA_ALL."
+            "shuffled.txt.gz\n"
+            "          Gly.txt.gz = GSE104878_20161024_average_promoter_ELs_per_seq_3p1E7_Gly_"
+            "ALL.shuffled.txt.gz\n"
+            "          Gal.txt.gz = GSE104878_20161024_average_promoter_ELs_per_seq_3p1E7_Gal_"
+            "ALL.shuffled.txt.gz\n"
+            "        from https://ftp.ncbi.nlm.nih.gov/geo/series/GSE104nnn/GSE104878/suppl/\n"
+            "        The pair_*.tsv files are inner joins on sequence; rebuild with\n"
+            "        scripts/yeast/build_condition_pair.py.\n"
+            "        On the CSHL cluster: /grid/koo/home/christen/nov25_extra/yeast_deboer."
+        ),
+        required_by=("the two-condition (glucose/glycerol) arm",),
+        fallbacks=("/grid/koo/home/christen/nov25_extra/yeast_deboer",),
+        is_dir=True,
+    )
+)
+
+
 def _usable(p: Path, asset: Asset) -> bool:
     """Exists AND has content.
 
