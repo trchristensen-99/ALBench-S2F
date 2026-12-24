@@ -36,10 +36,14 @@ error tells you how to obtain each file.
 | `experiments/`, `scripts/` | research code, accreted over a year | treat as legacy; do not copy its patterns |
 | [docs/YEAST_HANDOFF.md](docs/YEAST_HANDOFF.md) | the yeast half: what exists, what does not, and what the human wave already settled | yes, when a gap it lists gets filled |
 
-**Working on yeast? Read [docs/YEAST_HANDOFF.md](docs/YEAST_HANDOFF.md) first.** Several things
-that read as supported are not: there is no yeast student harness, `albench/core/paths.py` declares
-no yeast asset, and the architecture loop's data path is human-only — point it at a yeast pool and
-it loads human test sets and reports plausible nonsense.
+**Working on yeast? Read [docs/YEAST_HANDOFF.md](docs/YEAST_HANDOFF.md) first.** Yeast now has its
+own package (`albench/yeast/`: input standard, encoder, loaders, student harness), its own assets in
+`albench/core/paths.py`, and its own data path in the architecture loop behind `--task yeast`, which
+refuses the human input standard and a human-stamped pool by name. **Pass `--task yeast`.** The
+default is `k562`, and a yeast pool on the human path loads human test sets and reports plausible
+nonsense — which is what it did until Dec 24. `albench/yeast/standard.py` is a standard, not a
+hyperparameter: the same rule as `harness_standard.py`. The handoff's §3.2 lists the gaps that are
+still open; keep it true.
 
 `experiments/` and `scripts/` contain a lot of one-off analysis. It is kept for
 reproducibility. **It is not the API and not a style model.** New shared code goes
