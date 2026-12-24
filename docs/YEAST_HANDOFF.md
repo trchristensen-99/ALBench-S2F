@@ -301,6 +301,12 @@ do not exist, so no yeast ranking can be called yet. Measuring them is cheap and
 thing worth spending GPU on: replicate cells of one configuration, which §1.2 says you need as
 the denominator anyway.
 
+**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**
+Build a yeast pool without passing it and the pool claims to have been labelled by
+`oracle_v3`, the K562 oracle. The five pools on disk were built with it set correctly, and
+`albench/yeast/data.py` refuses a wrongly-stamped pool by name, so nothing silent gets
+through — but the default is a trap and the fix belongs in `build_pool.py`.
+
 **(f) `ar195_verify.py` encodes the HUMAN standard and will flag a yeast cell.**
 The artefact *layout* is shared — a yeast meta carries `val_pearson`, `n_params`, `best_epoch`,
 `report`, `history`, `cap_hit`, plus `task` and `input_length` — so `ar195_truncation`,
@@ -312,12 +318,6 @@ per-task table keyed on the `task` field the loop now stamps) and it has not bee
 `task=yeast`, `input_length=150`, that the eval sets are DREAM classes and not the 18 K562
 sets, that the validation stamp is a yeast label space, and that no prediction array is
 constant.
-
-**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**
-Build a yeast pool without passing it and the pool claims to have been labelled by
-`oracle_v3`, the K562 oracle. The five pools on disk were built with it set correctly, and
-`albench/yeast/data.py` refuses a wrongly-stamped pool by name, so nothing silent gets
-through — but the default is a trap and the fix belongs in `build_pool.py`.
 
 ### 3.3 What was actually run, and what it produced
 
