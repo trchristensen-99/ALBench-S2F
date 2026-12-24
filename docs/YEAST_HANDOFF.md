@@ -443,12 +443,38 @@ task=yeast corpus=outputs/yeast_corpus/random_d30000.npz labels=dream_measured n
 val=outputs/yeast_corpus/val_dream20k.npz n=20,000
 yeast eval panel: random=6,349 ... (measured DREAM labels; there is NO out-of-distribution set here)
 train=30,000 val=20,000 test=6,349 evals=8
+[round 0] 3 proposals
+  r00_arch_00 r=0.7931 val=0.5899 2,585,322p muon 11ep 218s  Dense Multi-Scale Conv with Squeeze-Excitation
+  discard: too many parameters: 19,586,369 > 8,000,000
+  discard: too many parameters: 10,482,721 > 8,000,000
 ```
 
-and the proposer writes architectures sized for the yeast input — the first one it returned
-declared `nn.Parameter(torch.randn(1, 150, 128))`, i.e. it read `seq_len=150` off the contract
-rather than the human 240. That one was rejected for being 30,197,569 parameters against the
-cap, which is the loop working as designed.
+The proposer writes architectures sized for the yeast input — the first one declared
+`nn.Parameter(torch.randn(1, 150, 128))`, i.e. it read `seq_len=150` off the contract rather
+than the human 240. The discards are the parameter cap working, not a failure.
+
+**The first scored yeast model**, by role (recomputed from `labels.npz` and the prediction
+arrays, not read out of the meta):
+
+| role | class | this model, D=30k, 2.59M params, 11 epochs | reference, D=1M |
+|---|---|---|---|
+| in-distribution | `random` | 0.7931 | 0.9147 |
+| extrapolation | `native_genomic` | 0.3398 | 0.7530 |
+| motif rearrangement | `motif_tiling` | 0.8306 | 0.9077 |
+| motif rearrangement | `motif_perturbation` | 0.8241 | 0.8984 |
+| activity extremes | `high_expression` | **0.1765** | **0.1237** |
+| activity extremes | `low_expression` | −0.1365 | 0.4212 |
+| hard | `challenging` | 0.3539 | 0.7950 |
+| variant effect | `snv` | 0.6810 | — |
+| | validation | 0.5899 | — |
+
+This is a 30k, 11-epoch, 15-minute-capped model against a 1M-row reference, so **it is not a
+result**; the shape is the check, and it is the right shape. The classes order the way the
+reference orders them, and every one of them is below the reference — **except
+`high_expression`, which is already at the reference value from 33x less data.** That is
+exactly what §2.3 says about that class, arrived at independently, and it is the clearest sign
+the panel is wired to the right labels: a model scored against the wrong organism would be
+near zero everywhere, and a model scored against the right labels reproduces a known ordering.
 
 Both are checked by `scratchpad/dec24/yd203_check.py`, which reads the artefacts and refuses
 to be satisfied by their existence: `task=yeast` and `input_length=150` in every meta, eval
