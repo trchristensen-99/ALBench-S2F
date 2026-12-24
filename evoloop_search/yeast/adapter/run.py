@@ -23,8 +23,11 @@ every one of them is checked up front, with the command that produces the missin
 
 Environment:
   ALBENCH_REPO       (required unless ``albench`` already imports) checkout of ALBench-S2F
-  EVO_CORPUS         (required) nested yeast corpus .npz, e.g. random_d600000.npz
-  EVO_VAL            (required) yeast validation cache .npz, e.g. val_dream20k.npz
+  EVO_CORPUS         (required) nested yeast corpus .npz, e.g. pair_GluGly_d600000.npz
+                     (the default family: two conditions) or random_d600000.npz (one)
+  EVO_VAL            (required) yeast validation cache .npz; it must have the same number
+                     of label columns as the corpus -- val_glugly20k.npz for the pair,
+                     val_dream20k.npz for a single-condition corpus
   EVO_D              rows to take from the corpus (default: all of it)
   EVO_PANEL          eval-panel directory; ``none`` skips the panel (default: the asset)
   EVO_PANEL_MAX      subsample each panel class to this many rows (default: all)
@@ -105,7 +108,10 @@ def main() -> int:
     if frac < 1:
         n = max(1, int(frac * len(tr_s)))
         tr_s, tr_y = tr_s[:n], tr_y[:n]
-    va_s, va_y, v_meta = load_validation(val_path, train_seqs=tr_s)
+    # The corpus decides the condition count; a validation set that disagrees is refused by
+    # name rather than reshaped, so an evoloop search cannot train on two conditions and
+    # select on one.
+    va_s, va_y, v_meta = load_validation(val_path, train_seqs=tr_s, n_cols=c_meta["n_label_cols"])
 
     panel_env = os.environ.get("EVO_PANEL", "")
     if panel_env.lower() == "none":

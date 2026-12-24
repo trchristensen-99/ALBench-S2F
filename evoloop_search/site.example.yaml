@@ -46,8 +46,9 @@ compute:
     - "export ALBENCH_REPO=/path/to/ALBench-S2F"
     - "export PYTHONPATH=$ALBENCH_REPO:$ALBENCH_REPO/experiments"
     # The corpus and validation cache the evaluator trains on. Absolute paths on YOUR machine.
-    - "export EVO_CORPUS=/path/to/outputs/yeast_corpus/random_d600000.npz"
-    - "export EVO_VAL=/path/to/outputs/yeast_corpus/val_dream20k.npz"
+    # The default two-condition pair; the two files must agree on label-column count.
+    - "export EVO_CORPUS=/path/to/outputs/yeast_corpus/pair_GluGly_d600000.npz"
+    - "export EVO_VAL=/path/to/outputs/yeast_corpus/val_glugly20k.npz"
     # Scratch, so a compute node does not write into a home directory it may not have.
     - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp"
     - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp"

@@ -108,8 +108,13 @@ evoloop site --detect --write ~/.config/evoloop/site.yaml
 
 # 4. Where the data is. These go in the site file's `setup:` lines so every job gets them.
 export ALBENCH_REPO="$ALB"
-export EVO_CORPUS="$ALB/outputs/yeast_corpus/random_d600000.npz"
-export EVO_VAL="$ALB/outputs/yeast_corpus/val_dream20k.npz"
+# The DEFAULT is the two-condition glucose/glycerol corpus, because that is the setting the
+# real experiments run in. The two files must agree on label-column count -- a two-condition
+# corpus with the single-condition validation set is refused by name, which is the bug this
+# pairing had until 2026-12-24. For a single-condition run use random_d600000.npz with
+# val_dream20k.npz instead; both are supported.
+export EVO_CORPUS="$ALB/outputs/yeast_corpus/pair_GluGly_d600000.npz"
+export EVO_VAL="$ALB/outputs/yeast_corpus/val_glugly20k.npz"
 
 # 5. Answer what is left, read the plan, confirm.
 evoloop setup yeast-arch
