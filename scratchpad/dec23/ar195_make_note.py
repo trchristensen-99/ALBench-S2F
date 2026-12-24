@@ -18,6 +18,14 @@ from albench.core.time_budget import recommended_cap_min
 
 D = int(sys.argv[1])
 out = Path(sys.argv[2])
+# The corpus sentence is a parameter because the corpus is now an AXIS: a note that tells the
+# proposer it is seeing chromosome-train alleles when it is seeing dinucleotide-shuffled
+# sequence is a lie that shapes every proposal in the cell.
+CORPUS = (
+    sys.argv[3]
+    if len(sys.argv) > 3
+    else ("from the chromosome-train split (reference and alternate alleles)")
+)
 
 cap_h100 = recommended_cap_min(D, "H100")
 cap_v100 = recommended_cap_min(D, "V100")
@@ -44,8 +52,7 @@ Those are the two facts most likely to mislead you, because the architectures yo
 be shown were almost all selected on 10,000-30,000 rows against a SINGLE target. Read the
 measured numbers below before choosing epochs, batch size or head shape.
 
-SIZE. Train: {D:,} oracle-labelled 200-bp human MPRA inserts from the chromosome-train split
-(reference and alternate alleles), shown to you inside 20 real plasmid bases on each side
+SIZE. Train: {D:,} oracle-labelled 200-bp MPRA inserts {CORPUS}, shown to you inside 20 real plasmid bases on each side
 (240 bp in). Validation: 29,449 real chr19/21/X sequences, never trained on. chr7 and chr13
 are held out as test and you never see them.
 
