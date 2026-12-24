@@ -1108,14 +1108,14 @@ The handoff has succeeded when, without asking us anything:
 3. ~~The architecture loop can take a yeast corpus, and refuses rather than running the human
    path on it.~~ **Done** — `--task yeast`, with all three refusals exercised and a scored
    model out the other end.
-3b. ~~The split is fixed, documented and checked for leakage.~~ **Done** — §2.4: random split
+4. ~~The split is fixed, documented and checked for leakage.~~ **Done** — §2.4: random split
    under seed 42, 0 exact and 0 one-substitution overlaps at 600k and 1M.
-4. A corpus-axis result exists for yeast, reported against a replicate floor, above a stated
+5. A corpus-axis result exists for yeast, reported against a replicate floor, above a stated
    quality floor, with `cap_hit` false for the models in it. **Open.** Needs the yeast noise
    floor (§3.2d) and the re-measured time budget (§3.2b) first.
-5. A reservoir × acquisition arm from the full yeast base has run **with its matched
+6. A reservoir × acquisition arm from the full yeast base has run **with its matched
    from-scratch control**, at 3 pools, with the yeast noise floors measured. **Open**, and
    gated on a yeast acquisition bank (§5.4) rather than on missing code.
-6. Anything in [§3.2](#32-what-is-still-missing--state-this-plainly-do-not-design-around-it-silently)
+7. Anything in [§3.2](#32-what-is-still-missing--state-this-plainly-do-not-design-around-it-silently)
    that gets built is written back into this file, so the next person does not rediscover the
    same gap.
