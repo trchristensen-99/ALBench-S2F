@@ -11,6 +11,42 @@ state in this document is a command you re-run, never a number you read off the 
 Repo: `https://github.com/trchristensen-99/ALBench-S2F`
 Cluster copy (CSHL): `/grid/wsbs/home_norepl/christen/ALBench-S2F`
 
+## Start here, in two commands
+
+```bash
+# fork, then:
+git remote add upstream https://github.com/trchristensen-99/ALBench-S2F.git
+albench doctor                      # which data assets you have; 8 of them are yeast
+
+# one yeast student, on a nested 600k corpus, scored on the DREAM eval panel
+python scripts/yeast/bench33_yeast.py --D 600000 --arch dream_rnn --cfg e150 \
+  --seeds 0=123456 --corpus outputs/yeast_corpus/random_d600000.npz \
+  --val outputs/yeast_corpus/val_dream20k.npz
+
+# the architecture search on the same corpus (--task yeast is NOT optional)
+python -m albench.arch_search.arch_autoresearch --task yeast \
+  --reservoir_cache outputs/yeast_corpus/random_d600000.npz \
+  --val_cache outputs/yeast_corpus/val_dream20k.npz \
+  --D 600000 --out_dir <out> --rounds 12 --per_round 4 \
+  --max_params 4000000 --elites 0 --requeue --resume
+```
+
+**Data.** Single-condition bulk, validation and test: Random Promoter DREAM Challenge 2022,
+Zenodo 10633252 (doi:10.5281/zenodo.10633252), cluster
+`/grid/wsbs/home_norepl/christen/ALBench-S2F/data/yeast/`. The glucose/glycerol condition
+pair: de Boer et al., *Nat Biotechnol* 38:56–65 (2020), doi:10.1038/s41587-019-0315-8, **NCBI
+GEO GSE104878**, cluster `/grid/koo/home/christen/nov25_extra/yeast_deboer/`. See
+[§6](#6-data-where-it-is-and-where-it-came-from) for the file-by-file mapping and the evidence.
+
+**Three things to read before designing anything**, each of which has already cost someone:
+[§1](#1-read-this-before-designing-anything) (vary corpus, not loop shape; the baseline is a
+replicate), [§2.3](#23-the-eval-panel-and-the-one-thing-that-reads-backwards) (the
+in-distribution axis is inverted relative to human) and
+[§3.2](#32-what-is-still-missing--state-this-plainly-do-not-design-around-it-silently) (what
+is still missing).
+
+---
+
 Read [§1](#1-read-this-before-designing-anything) before designing a search. It is the part that
 saves GPU-months; the CLI is the easy part.
 
