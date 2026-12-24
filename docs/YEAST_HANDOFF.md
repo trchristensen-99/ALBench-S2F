@@ -212,7 +212,81 @@ the `r²` bound: clearing that bound is what distinguishes a loss that changed t
 that only rescaled the output. A **shared trunk branching late** beats two independent towers on
 the difference, because correlated errors cancel in the subtraction.
 
-### 2.3 Cost
+### 2.3 The eval panel, and the one thing that reads backwards
+
+**The in-distribution axis is inverted relative to human.** In the human study the training
+corpus is genomic and random sequence is the extrapolation. In yeast the training corpus *is*
+random promoters, so `random` is the in-distribution reference — it plays the role human
+`genomic` plays — and `native_genomic` is the extrapolation. A panel read the human way round
+reports the easy class as hard and the hard class as easy. This is the single most likely
+misreading for anyone arriving from the human side.
+
+The panel is the DREAM test set split by the challenge's own subsets, with measured MAUDE
+labels, grouped into the human study's categories so the two organisms line up
+(`albench.yeast.data.PANEL_ROLES`):
+
+| role (human vocabulary) | DREAM class | n | r at 1M training rows |
+|---|---|---|---|
+| **in-distribution reference** | `random` | 6,349 | **0.9147** — and the first to saturate |
+| **extrapolation** | `native_genomic` | 578 | **0.7530** — headroom |
+| motif rearrangement | `motif_tiling` | 2,626 | 0.9077 |
+| motif rearrangement | `motif_perturbation` | 3,288 | 0.8984 |
+| activity extremes | `low_expression` | 997 | 0.4212 — headroom |
+| activity extremes | `high_expression` | 968 | **0.1237 — does not improve with more random data** |
+| hard cases | `challenging` | 1,953 | 0.7950 — headroom |
+| variant effect | `snv` | 46,641 | — |
+| (all) | | 71,103 | 0.8869 |
+
+"Motif rearrangement" is the PI's name for the human study's old "designed" category; it is
+used here so the categories match across organisms.
+
+**Where to look.** `high_expression` and `low_expression` are where the movement is, and
+`high_expression` is the one that extra random training data does *not* fix — which makes it
+the endpoint that will separate corpora rather than sizes. `random` will stop discriminating
+first. `native_genomic` is the extrapolation endpoint and at n=578 it is small, so expect it
+to be noisy; measure that noise (§3.2d) before leaning on it.
+
+There is still **no out-of-distribution set** in the human `ood` sense. `native_genomic` is
+the nearest thing and it is a different thing.
+
+### 2.4 The split: there are no chromosomes, so say what you did instead
+
+The human holdout logic — chr7/chr13 test, chr19/21/X validation — has nothing to attach to
+here. These are random 80-mers with no genomic coordinate. **Do not reuse the chromosome
+logic by habit; it will silently do nothing.**
+
+What is used instead, fixed once in `scripts/yeast/build_yeast_corpus.py`:
+
+- a **random split under seed 42**, applied after deduplication, with the eval panel and the
+  validation rows excluded by sequence — compared on the 150 bp window, not the raw row, since
+  two rows that differ only outside the 80 bp variable region are the same input to a student;
+- `val_dream20k.npz`, 20,000 rows from the DREAM validation split, disjoint from every corpus;
+- the same rows for every arm, so a corpus comparison varies the corpus and nothing else.
+
+**And it is audited, not assumed.** `scripts/yeast/audit_split.py` measures the half that
+construction does not cover. Exact overlap is excluded by construction; near-duplication is
+not, and here it has a specific and plausible source: 46,641 of the panel are SNV ref/alt
+pairs differing in **one base**, so a corpus row that is the reference of a test alternate
+half-memorises the exact substitution that class measures. The audit enumerates all 240
+single-substitution neighbours of every panel sequence and looks each one up — exact, not
+approximate, and the only distance that matters for a set built by substitution. Two silent
+overlaps have already cost this project a re-run (`gc_matched` sharing 285–317 sequences with
+`gc_sweep`; `zoonomia_orthologs` at 15.4% exact duplicates), both of which looked like
+generalisation.
+
+Run it on any corpus you build:
+
+```bash
+python scripts/yeast/audit_split.py --corpus <corpus.npz> --val outputs/yeast_corpus/val_dream20k.npz
+```
+
+For the two-condition arm, the paired set is `pair_GluGly.tsv`, **1,013,124 rows** measured in
+both conditions — that is the ceiling for a two-condition model. A larger single-condition set
+for pretraining comes from the DREAM `train.txt` (6,065,325 unique usable rows after
+deduplication and panel exclusion), but it is **glucose only**, so a model pretrained on it has
+seen one arm of the pair and not the other.
+
+### 2.5 Cost
 
 Yeast runtime is **~10x mammalian** at comparable settings, and the yeast base sizes are 600k and
 6M rather than 30k–300k. Experiment *selection* therefore matters more than it does in human:
@@ -255,19 +329,14 @@ produced, so none of this rests on "the code is there".
 
 ### 3.2 What is still missing — state this plainly, do not design around it silently
 
-**(a) The eval panel has no out-of-distribution set.**
-The panel is the 71,103-sequence DREAM test set split by the challenge's own subsets: `random`
-(6,349), `native_genomic` (578), `high_expression` (968), `low_expression` (997),
-`challenging` (1,953), `snv` (46,641), `motif_perturbation` (3,288), `motif_tiling` (2,626),
-all with measured MAUDE labels. In the human study the most discriminating and most variable
-endpoint is `ood`, and **there is no yeast equivalent here**. `challenging` and the designed
-high/low classes are the nearest thing and they are not the same thing: they are hard, not
-off-distribution.
-
-Two further honest limits: the classes **overlap** (motif-perturbation references are
-themselves random sequences), so their average is not a mean over disjoint data; and the three
-paired classes are scored as plain correlations over all members, while the quantity those
-classes exist for is the ref/alt **difference**
+**(a) The eval panel has no out-of-distribution set, and its axis is inverted.**
+See [§2.3](#23-the-eval-panel-and-the-one-thing-that-reads-backwards) for the panel, the role
+each class plays in the human study's vocabulary, and the per-class profile to expect. The
+gaps: there is **no yeast equivalent of the human `ood` endpoint** — `native_genomic` is the
+extrapolation endpoint and at n=578 it is small and will be noisy; the classes **overlap**
+(motif-perturbation references are themselves random sequences), so their average is not a
+mean over disjoint data; and the three paired classes are scored as plain correlations over
+all members, while the quantity those classes exist for is the ref/alt **difference**
 (`scripts/analysis/eval_yeast_oracle_by_class.py` computes that separately, and it should be
 wired into the harness before a paired-class result is reported).
 
