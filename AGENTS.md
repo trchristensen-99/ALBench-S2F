@@ -41,7 +41,16 @@ own package (`albench/yeast/`: input standard, encoder, loaders, student harness
 `albench/core/paths.py`, and its own data path in the architecture loop behind `--task yeast`, which
 refuses the human input standard and a human-stamped pool by name. **Pass `--task yeast`.** The
 default is `k562`, and a yeast pool on the human path loads human test sets and reports plausible
-nonsense — which is what it did until Dec 24. `albench/yeast/standard.py` is a standard, not a
+nonsense — which is what it did until Dec 24. **The yeast default corpus is the two-condition
+glucose/glycerol pair** (`outputs/yeast_corpus/pair_GluGly_d*.npz`, stamped `deboer_measured`),
+because the library is bought for the *difference* between the conditions: the endpoint is
+`r2_diff × var(diff)` (`albench/core/contrast.py`), absolute recovered variance and never a ratio.
+The pool decides the condition count — `--n_out` and the validation set are taken from it, and a
+corpus and validation set that disagree are refused by name in both directions. The
+single-condition DREAM corpora (`random_d*.npz`, `dream_measured`) remain supported for
+pretraining and for comparison with the published challenge; they are not the default, and until
+Dec 24 they were, which meant the documented search could not select on the contrast objective at
+all. `albench/yeast/standard.py` is a standard, not a
 hyperparameter: the same rule as `harness_standard.py`. The handoff's §3.2 lists the gaps that are
 still open; keep it true.
 
