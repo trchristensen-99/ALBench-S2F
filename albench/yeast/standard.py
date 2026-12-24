@@ -81,9 +81,41 @@ WIDE_FLANK_3 = (
 #: All the real sequence there is: 54 + 80 + 89. Beyond this, padding is fabrication.
 WIDE_LEN = len(WIDE_FLANK_5) + VARIABLE_LEN + len(WIDE_FLANK_3)  # 223
 
+# --- the two conditions the study buys oligos for ---------------------------------------
+
+#: The condition pair, in column order. Column 0 is glucose, column 1 is glycerol, and the
+#: order is the one ``pair_GluGly.tsv`` is written in (``sequence<TAB>Glu<TAB>Gly``).
+#:
+#: WHY THIS PAIR. What the library spends oligos on is the DIFFERENCE between two conditions,
+#: so the pair is chosen on the ABSOLUTE contrast recovered, ``r2_diff * var(diff)``, and not
+#: on a normalised correlation -- a normalised score picks the pair whose differences are
+#: smallest. Measured: glucose/glycerol r 0.776 and 1.433 recoverable contrast, against
+#: complex/defined's r 0.978 and 0.248. See docs/YEAST_HANDOFF.md §2.2.
+CONDITIONS: tuple[str, ...] = ("glucose", "glycerol")
+#: How many label columns a two-condition yeast corpus has.
+N_CONDITIONS = len(CONDITIONS)
+
+#: Which condition column the DREAM eval panel's labels correspond to.
+#:
+#: The panel is the DREAM 2022 test set, measured in glucose (complex medium). A
+#: two-condition student predicts (N, 2); scoring it on the panel therefore means scoring
+#: column 0 and saying so. Scoring both columns against one condition's labels, or ravelling
+#: the prediction, reports a plausible number for a comparison that was never made -- which
+#: is the exact failure mode ``albench.arch_search.arch_autoresearch.pear`` was rewritten to
+#: refuse. The glycerol column has no panel to be scored against; the validation set is where
+#: it is measured.
+PANEL_CONDITION = CONDITIONS[0]
+PANEL_CONDITION_COLUMN = 0
+
 #: Label-space stamps a yeast corpus may legitimately carry. A pool stamped with anything
 #: else is either human (``oracle_v3``) or from the superseded yeast oracle, and the loaders
 #: refuse it by name rather than by making the collaborator switch a safety check off.
+#:
+#: The stamp names the EXPERIMENT the labels came from, not merely "a measurement". Until
+#: 2026-12-24 the two-condition corpora were stamped ``dream_measured``, which says Zenodo
+#: 10633252; they are de Boer GEO GSE104878, a different library measured in two carbon
+#: sources. Stamps are load-bearing here -- they are what a later reader uses to decide
+#: whether two corpora are comparable -- so the two measured sources have two stamps.
 YEAST_LABEL_IDS = frozenset(
     {
         # The stamp the built yeast pools actually carry (outputs/grid_pools/yeast_raw/*),
@@ -91,9 +123,35 @@ YEAST_LABEL_IDS = frozenset(
         # ensemble r 0.9647 on the 71,103 held-out DREAM test sequences.
         "yeast_dream_rnn_ye43_10fold",
         "dream_rnn_ye43",  # the shorter spelling, accepted so a rename is not a breakage
-        "dream_measured",  # real MAUDE/FACS measurements, no model in the loop
+        "dream_measured",  # DREAM 2022 single-condition MAUDE measurements
+        "deboer_measured",  # de Boer 2020 two-condition (glucose/glycerol) measurements
     }
 )
+
+#: stamp -> where those labels came from. Printed by the loaders and written into provenance,
+#: so "which experiment produced this number" is answerable from the artefact.
+YEAST_LABEL_PROVENANCE: dict[str, str] = {
+    "dream_measured": (
+        "Random Promoter DREAM Challenge 2022, Zenodo 10633252 (doi:10.5281/zenodo.10633252); "
+        "measured MAUDE expression, one condition (glucose/complex medium)"
+    ),
+    "deboer_measured": (
+        "de Boer et al., Nat Biotechnol 38:56-65 (2020), doi:10.1038/s41587-019-0315-8, "
+        "NCBI GEO GSE104878; measured expression of the pTpA GPRA library in two carbon "
+        "sources, joined on sequence"
+    ),
+    "yeast_dream_rnn_ye43_10fold": (
+        "predictions of the ye43 DREAM-RNN oracle (10 folds x 12 epochs, r 0.9647 on the "
+        "71,103 held-out DREAM test sequences)"
+    ),
+    "dream_rnn_ye43": "as yeast_dream_rnn_ye43_10fold; the shorter spelling",
+}
+
+#: Stamps whose labels are MEASURED rather than predicted by a model. A corpus from one of
+#: these needs no oracle and carries no oracle's error.
+YEAST_MEASURED_LABEL_IDS = frozenset({"dream_measured", "deboer_measured"})
+#: Stamps that carry two condition columns.
+YEAST_TWO_CONDITION_LABEL_IDS = frozenset({"deboer_measured"})
 #: Stamps that are yeast but must not be used for new work.
 YEAST_SUPERSEDED_LABEL_IDS = frozenset(
     {

@@ -24,6 +24,21 @@ WHAT IT GUARANTEES, and asserts rather than assumes:
 * **Deduplicated.** The de Boer and DREAM files contain repeated sequences; a corpus that is
   34% duplicates has been shipped in this repo before and it ran fine.
 
+TWO LABEL SPACES, TWO STAMPS. The single-condition corpora come from the DREAM 2022 Zenodo
+release and are stamped `dream_measured`; the glucose/glycerol pair comes from de Boer et al.
+2020, GEO GSE104878, and is stamped `deboer_measured`. Until 2026-12-24 both carried
+`dream_measured`, which named the wrong experiment on the corpus the study is built around.
+Stamps are load-bearing here -- they are what a later reader uses to decide whether two
+corpora are comparable at all -- so the stamp follows the source file, not the script.
+
+`--what pair` ALSO WRITES ITS OWN VALIDATION SET, and that is not a convenience. There was no
+two-condition validation set, so the documented architecture-search command trained on one
+label space and selected on another: the search optimised single-condition models and could
+not select on the contrast objective at all. The pair validation rows are carved from the
+TAIL of the shuffled, deduplicated pool and the corpora from the head, so disjointness is a
+property of the construction rather than a thing to hope for -- and it is then measured
+anyway, exactly and one substitution out, by scripts/yeast/audit_split.py.
+
     python scripts/yeast/build_yeast_corpus.py --what val
     python scripts/yeast/build_yeast_corpus.py --what pool --sizes 30000,100000,600000
     python scripts/yeast/build_yeast_corpus.py --what pair --pair-file .../pair_GluGly.tsv
@@ -42,9 +57,13 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from albench.paths import resolve  # noqa: E402
-from albench.yeast.encoding import dream_window  # noqa: E402
+from albench.yeast.encoding import dream_window, variable_region  # noqa: E402
+from albench.yeast.standard import CONDITIONS  # noqa: E402
 
-LABEL_ID = "dream_measured"
+#: Measured DREAM 2022 rows (Zenodo 10633252): the single-condition corpora and validation.
+DREAM_LABEL_ID = "dream_measured"
+#: Measured de Boer 2020 rows (GEO GSE104878): the two-condition glucose/glycerol corpora.
+DEBOER_LABEL_ID = "deboer_measured"
 
 
 def read_rows(path: Path, limit: int | None = None, n_vals: int = 1):
@@ -86,7 +105,14 @@ def dedup_and_exclude(seqs, vals, exclude: set[str], rng, shuffle: bool):
     return [seqs[i] for i in idx], vals[idx]
 
 
-def write(path: Path, seqs, vals, *, source: str, extra: dict) -> None:
+def write(path: Path, seqs, vals, *, source: str, label_id: str, extra: dict) -> None:
+    """Write one corpus or validation file, stamped with the experiment that measured it.
+
+    ``label_id`` is not a formality. ``albench/yeast/data.py`` refuses a file whose stamp is
+    not a current yeast label space, and a later reader uses the stamp to decide whether two
+    corpora are comparable. A DREAM corpus and a de Boer corpus are different experiments on
+    different libraries, so they carry different stamps even though both are measurements.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     y = vals if vals.shape[1] > 1 else vals[:, 0]
     tmp = path.with_suffix(".tmp.npz")
@@ -94,30 +120,107 @@ def write(path: Path, seqs, vals, *, source: str, extra: dict) -> None:
         tmp,
         sequences=np.array(seqs, dtype=object),
         oracle_labels=y.astype(np.float32),
-        label_id=LABEL_ID,
-        oracle_id=LABEL_ID,  # the key the human pool reader looks for
+        label_id=label_id,
+        oracle_id=label_id,  # the key the human pool reader looks for
         task="yeast",
         source=source,
         schema="yeast_corpus_v1",
         provenance=json.dumps(extra, default=str),
     )
     tmp.replace(path)
-    print(
-        f"wrote {path}  n={len(seqs):,} cols={y.ndim if y.ndim == 1 else y.shape[1]} "
-        f"label mean {float(np.mean(y)):.3f} sd {float(np.std(y)):.3f}"
+    cols = 1 if y.ndim == 1 else y.shape[1]
+    desc = (
+        f"mean {float(np.mean(y)):.3f} sd {float(np.std(y)):.3f}"
+        if cols == 1
+        else " ".join(
+            f"{CONDITIONS[j]} mean {float(np.mean(y[:, j])):.3f} sd {float(np.std(y[:, j])):.3f}"
+            for j in range(cols)
+        )
+        + f"  var(diff) {float(np.var(y[:, 0] - y[:, 1])):.4f}"
     )
+    print(f"wrote {path}  n={len(seqs):,} cols={cols} stamp={label_id} {desc}")
 
 
-def held_out_sequences() -> set[str]:
-    """Everything a corpus must not contain: the eval panel and the validation rows."""
+def held_out_sequences(skip: tuple[str, ...] = ()) -> set[str]:
+    """Everything a corpus must not contain: the eval panel and every validation set.
+
+    BOTH validation sets, not just the DREAM one. A two-condition run that trains on rows
+    the single-condition validation set also holds is still training on its validation data
+    if anyone pretrains across the two -- and the pretrain-then-finetune route is exactly
+    what the single-condition corpora are kept for.
+
+    ``skip`` names assets to leave out, which is how the pair build stays reproducible: it
+    rebuilds its own validation set, so excluding the previous one would change the length
+    of the shuffled pool, change the permutation, and silently produce a different split on
+    every run.
+    """
     out: set[str] = set()
     z = np.load(resolve("yeast_eval_classes"), allow_pickle=True)
     out.update(normalise([str(s) for s in z["sequences"]]))
-    vc = resolve("yeast_val_cache", required=False)
-    if vc and Path(vc).exists():
-        zv = np.load(vc, allow_pickle=True)
-        out.update(str(s) for s in zv["sequences"])
+    for key in ("yeast_val_cache", "yeast_pair_val_cache"):
+        if key in skip:
+            continue
+        vc = resolve(key, required=False)
+        if vc and Path(vc).exists():
+            zv = np.load(vc, allow_pickle=True)
+            out.update(str(s) for s in zv["sequences"])
     return out
+
+
+def _assert_nested(written: list[Path]) -> None:
+    """Every size is a prefix of the next -- measured, not trusted.
+
+    This is the property the script exists to guarantee, and slicing one list is exactly the
+    kind of thing that cannot go wrong until it does. The human study did not check it and
+    paid for a re-run.
+    """
+    for small, big in zip(written, written[1:]):
+        zs = np.load(small, allow_pickle=True)
+        zb = np.load(big, allow_pickle=True)
+        ns = len(zs["sequences"])
+        assert [str(x) for x in zs["sequences"]] == [str(x) for x in zb["sequences"][:ns]], (
+            f"{small.name} is not a prefix of {big.name}"
+        )
+        assert np.allclose(zs["oracle_labels"], zb["oracle_labels"][:ns])
+    if written:
+        print(f"nestedness verified across {len(written)} sizes")
+
+
+def _neighbours(v: str):
+    """Every one-substitution neighbour of a variable region."""
+    for i, c in enumerate(v):
+        for b in "ACGT":
+            if b != c:
+                yield v[:i] + b + v[i + 1 :]
+
+
+def assert_disjoint(val_seqs: list[str], corpus_seqs: list[str], label: str) -> None:
+    """Zero exact AND zero one-substitution overlap, measured rather than assumed.
+
+    Exact overlap is the easy half and the construction already excludes it. The half the
+    construction does not cover is NEAR-duplication, and in this dataset it has a specific
+    source: the eval panel's 46,641 SNV rows are ref/alt pairs differing in ONE base, so an
+    exact-match test is defeated by exactly the sequences the SNV class exists to measure.
+    This enumerates all 240 single-substitution neighbours of every validation row and looks
+    each one up. Exact, not approximate, and the only distance that matters for a set built
+    by substitution. Two silent overlaps have already cost this project a re-run.
+    """
+    cv = set(variable_region(corpus_seqs))
+    cw = set(dream_window(corpus_seqs))
+    vv = variable_region(val_seqs)
+    vw = dream_window(val_seqs)
+    exact = sum(w in cw for w in vw)
+    near = sum(1 for v, w in zip(vv, vw) if w not in cw and any(nb in cv for nb in _neighbours(v)))
+    print(
+        f"  disjointness vs {label}: exact {exact}, one-substitution {near} "
+        f"(of {len(vw):,} validation rows, 240 neighbours each)"
+    )
+    if exact or near:
+        raise SystemExit(
+            f"validation set overlaps {label}: {exact} exact and {near} one-substitution. "
+            f"A student that has seen a sequence one base from a validation row has half "
+            f"memorised the thing the row measures. Rebuild, do not ship."
+        )
 
 
 def main() -> int:
@@ -161,8 +264,9 @@ def main() -> int:
             seqs[:n],
             vals[:n],
             source=str(src),
+            label_id=DREAM_LABEL_ID,
             extra={
-                "what": "yeast validation set",
+                "what": "yeast SINGLE-CONDITION validation set (DREAM 2022 glucose)",
                 "from": str(src),
                 "seed": a.seed,
                 "excluded_eval_panel": len(panel),
@@ -176,25 +280,76 @@ def main() -> int:
         pf = Path(a.pair_file or (Path(resolve("yeast_deboer_conditions")) / "pair_GluGly.tsv"))
         seqs, vals = read_rows(pf, limit, n_vals=2)
         seqs = normalise(seqs)
-        seqs, vals = dedup_and_exclude(seqs, vals, held_out_sequences(), rng, shuffle=True)
+        seqs, vals = dedup_and_exclude(
+            seqs, vals, held_out_sequences(skip=("yeast_pair_val_cache",)), rng, shuffle=True
+        )
         name = a.name or pf.stem
-        sizes = [int(s) for s in a.sizes.split(",") if int(s) <= len(seqs)]
+        # The validation rows come off the TAIL and the corpora off the head of the same
+        # shuffled, deduplicated list, so no corpus can contain a validation row however
+        # large it is -- disjointness is a property of the slicing, not a thing to check
+        # afterwards and hope for. It is checked afterwards as well (assert_disjoint).
+        n_val = min(a.val_size, max(0, len(seqs) // 10))
+        val_s, val_v = seqs[len(seqs) - n_val :], vals[len(seqs) - n_val :]
+        pool_s, pool_v = seqs[: len(seqs) - n_val], vals[: len(seqs) - n_val]
+        accession = (
+            "GEO GSE104878 (de Boer et al., Nat Biotechnol 38:56-65, 2020); inner join on "
+            "sequence of two carbon-source files"
+        )
+        sizes = sorted(int(s) for s in a.sizes.split(","))
+        too_big = [D for D in sizes if D > len(pool_s)]
+        if too_big:
+            print(f"  skipping {too_big}: only {len(pool_s):,} usable rows after the val carve")
+        sizes = [D for D in sizes if D <= len(pool_s)]
+        written = []
         for D in sizes:
+            p = out_dir / f"{name}_d{D}.npz"
             write(
-                out_dir / f"{name}_d{D}.npz",
-                seqs[:D],
-                vals[:D],
+                p,
+                pool_s[:D],
+                pool_v[:D],
                 source=str(pf),
+                label_id=DEBOER_LABEL_ID,
                 extra={
-                    "what": "two-condition yeast corpus (glucose, glycerol)",
+                    "what": f"two-condition yeast corpus ({', '.join(CONDITIONS)})",
                     "from": str(pf),
-                    "accession": "GEO GSE104878 (de Boer et al. 2020), inner join of two carbon sources",
-                    "columns": ["condition_A", "condition_B"],
+                    "accession": accession,
+                    "columns": list(CONDITIONS),
                     "seed": a.seed,
                     "nested": True,
+                    "val_rows_reserved": n_val,
+                    "labels": "measured expression -- no oracle in the loop",
                 },
             )
-        print(f"largest available: {len(seqs):,} unique rows")
+            written.append(p)
+        _assert_nested(written)
+        if n_val:
+            vp = out_dir / f"val_{name.replace('pair_', '').lower()}{n_val // 1000}k.npz"
+            write(
+                vp,
+                val_s,
+                val_v,
+                source=str(pf),
+                label_id=DEBOER_LABEL_ID,
+                extra={
+                    "what": (
+                        f"two-condition yeast VALIDATION set ({', '.join(CONDITIONS)}); the "
+                        "set the architecture search selects on for the default corpus"
+                    ),
+                    "from": str(pf),
+                    "accession": accession,
+                    "columns": list(CONDITIONS),
+                    "seed": a.seed,
+                    "carved_from": "the tail of the shuffled deduplicated pool",
+                    "disjoint_from": "every pair corpus at every size, the eval panel, "
+                    "and the DREAM validation set",
+                    "labels": "measured expression -- no oracle in the loop",
+                },
+            )
+            # Against the WHOLE remaining pool, not just the corpora written here: every
+            # corpus at every size is a prefix of it, so this is the stronger statement and
+            # it stays true for a size nobody has built yet.
+            assert_disjoint(val_s, pool_s, "the whole remaining pair pool (every corpus size)")
+        print(f"largest available: {len(seqs):,} unique rows ({n_val:,} reserved for validation)")
         return 0
 
     src = Path(resolve("yeast_train"))
@@ -215,8 +370,9 @@ def main() -> int:
             seqs[:D],
             vals[:D],
             source=str(src),
+            label_id=DREAM_LABEL_ID,
             extra={
-                "what": "yeast base corpus: measured random promoters",
+                "what": "yeast SINGLE-CONDITION base corpus: measured random promoters",
                 "from": str(src),
                 "accession": "Zenodo 10633252 (DREAM 2022), train.txt",
                 "seed": a.seed,
@@ -225,18 +381,7 @@ def main() -> int:
             },
         )
         written.append(p)
-    # Nestedness is the property this script exists to guarantee, so measure it rather
-    # than trusting that slicing one list cannot go wrong.
-    for small, big in zip(written, written[1:]):
-        zs = np.load(small, allow_pickle=True)
-        zb = np.load(big, allow_pickle=True)
-        ns = len(zs["sequences"])
-        assert [str(x) for x in zs["sequences"]] == [str(x) for x in zb["sequences"][:ns]], (
-            f"{small.name} is not a prefix of {big.name}"
-        )
-        assert np.allclose(zs["oracle_labels"], zb["oracle_labels"][:ns])
-    if written:
-        print(f"nestedness verified across {len(written)} sizes")
+    _assert_nested(written)
     print(f"largest available: {len(seqs):,} unique rows")
     return 0
 

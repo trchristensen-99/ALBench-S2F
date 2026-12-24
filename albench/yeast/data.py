@@ -23,7 +23,29 @@ from typing import Any
 import numpy as np
 
 from albench.paths import resolve
-from albench.yeast.standard import YEAST_LABEL_IDS, YEAST_SUPERSEDED_LABEL_IDS
+from albench.yeast.standard import (
+    CONDITIONS,
+    PANEL_CONDITION,
+    PANEL_CONDITION_COLUMN,
+    YEAST_LABEL_IDS,
+    YEAST_LABEL_PROVENANCE,
+    YEAST_SUPERSEDED_LABEL_IDS,
+)
+
+__all__ = [
+    "PANEL_CLASSES",
+    "PANEL_CONDITION",
+    "PANEL_CONDITION_COLUMN",
+    "PANEL_ROLES",
+    "PANEL_ROLE_OF",
+    "YeastLabelSpaceError",
+    "check_label_stamp",
+    "default_val_cache",
+    "load_corpus",
+    "load_eval_panel",
+    "load_validation",
+    "panel_summary",
+]
 
 
 class YeastLabelSpaceError(RuntimeError):
@@ -67,12 +89,47 @@ def check_label_stamp(z, path) -> str:
     )
 
 
+def n_label_cols(y) -> int:
+    """How many condition columns a label array carries. 1 for a (N,) or (N,1) array."""
+    y = np.asarray(y)
+    return 1 if y.ndim == 1 else int(y.shape[1])
+
+
+def default_val_cache(n_cols: int) -> Path:
+    """The yeast validation asset that matches a corpus with ``n_cols`` label columns.
+
+    The two-condition (glucose/glycerol) corpus is the study's default, so its validation
+    set is the default too. The single-condition DREAM corpora remain supported -- they are
+    the right thing for pretraining and for comparison with the published challenge -- and
+    they have their own validation set. Picking by COLUMN COUNT rather than by a flag is
+    what makes the two refuse each other instead of one silently reshaping into the other:
+    the pool decides how many conditions there are, and everything downstream agrees with it
+    or says why it cannot.
+    """
+    if n_cols == 1:
+        return Path(resolve("yeast_val_cache"))
+    if n_cols == len(CONDITIONS):
+        return Path(resolve("yeast_pair_val_cache"))
+    raise YeastLabelSpaceError(
+        f"no yeast validation set is declared for a corpus with {n_cols} label columns; "
+        f"the declared ones are yeast_val_cache (1 column, DREAM 2022 glucose) and "
+        f"yeast_pair_val_cache ({len(CONDITIONS)} columns, de Boer {'/'.join(CONDITIONS)}). "
+        f"Build one with scripts/yeast/build_yeast_corpus.py and declare it in "
+        f"albench/core/paths.py, or pass it explicitly."
+    )
+
+
 def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.ndarray, dict]:
     """Load a yeast corpus (training pool).
 
     ``D`` takes the first ``D`` rows. Corpora are built nested -- every size is a prefix of
     the next -- so a prefix is the smaller corpus, and a size comparison varies only the
     amount of data. That property is asserted at build time, not here; here it is relied on.
+
+    The returned labels keep their column count: (N,) for a single-condition corpus and
+    (N, 2) for the glucose/glycerol pair. ``meta["n_label_cols"]`` is what every caller
+    should agree with, rather than assuming one column, because a run whose training labels
+    and validation labels disagree on that is the failure this package exists to stop.
     """
     p = Path(path)
     z = np.load(p, allow_pickle=True)
@@ -92,31 +149,59 @@ def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.n
         if D > len(seqs):
             raise ValueError(f"{p} holds {len(seqs):,} rows; asked for D={D:,}")
         seqs, y = seqs[:D], y[:D]
+    cols = n_label_cols(y)
     meta = {
         "path": str(p),
         "label_id": stamp,
+        "label_provenance": YEAST_LABEL_PROVENANCE.get(stamp, ""),
         "n": len(seqs),
-        "n_label_cols": 1 if y.ndim == 1 else y.shape[1],
+        "n_label_cols": cols,
+        "conditions": list(CONDITIONS[:cols]) if cols > 1 else [PANEL_CONDITION],
         "source": str(z["source"]) if "source" in z.files else "",
     }
     return seqs, y, meta
 
 
-def load_validation(path: str | Path | None = None, train_seqs=None):
-    """Load the yeast validation set, and refuse one that overlaps training.
+def load_validation(path: str | Path | None = None, train_seqs=None, n_cols: int | None = None):
+    """Load the yeast validation set, and refuse one that does not match the training pool.
 
-    The human loop's default validation is human chr19/21/X. A yeast run that forgets
-    ``--val_cache`` therefore selects models on the wrong organism, and nothing in the output
-    says so. The ``--task yeast`` path makes this argument mandatory; this function is what it
-    calls.
+    Two things are checked, and both of them have already cost this project a week of
+    GPU time somewhere:
+
+    *Organism.* The human loop's default validation is human chr19/21/X. A yeast run that
+    took it would select models on the wrong organism with nothing in the output saying so.
+    ``check_label_stamp`` refuses it by name.
+
+    *Condition count.* ``n_cols`` is the training pool's column count. A two-condition run
+    validated against a one-column cache is the shape mismatch that killed multi-condition
+    on the human side for a week: training got two label columns, validation returned one,
+    and the error named only the validation set's SIZE. It is caught here, up front, with
+    both files named -- and the two yeast validation sets are told apart by their column
+    count, not by their filename, so a renamed copy cannot defeat it.
+
+    With no ``path``, the validation set is the one that matches ``n_cols``
+    (:func:`default_val_cache`), which for the study's default two-condition corpus is the
+    glucose/glycerol validation set.
     """
-    p = Path(path) if path else resolve("yeast_val_cache")
+    p = Path(path) if path else default_val_cache(n_cols if n_cols is not None else 1)
     z = np.load(p, allow_pickle=True)
     stamp = check_label_stamp(z, p)
     seqs = [str(s) for s in z["sequences"]]
     y = np.asarray(z["oracle_labels"], np.float32)
     if y.ndim == 2 and y.shape[1] == 1:
         y = y[:, 0]
+    cols = n_label_cols(y)
+    if n_cols is not None and cols != n_cols:
+        want = "yeast_val_cache" if n_cols == 1 else "yeast_pair_val_cache"
+        raise YeastLabelSpaceError(
+            f"the training corpus has {n_cols} label column(s) but {p} has {cols}. A student "
+            f"cannot be selected on conditions it was not trained on, and a run that does it "
+            f"anyway reports a plausible number for a comparison nobody made. Pass the "
+            f"matching validation set -- asset {want!r} -- or point the corpus at a pool with "
+            f"the columns you want. Build either with "
+            f"`python scripts/yeast/build_yeast_corpus.py --what "
+            f"{'val' if n_cols == 1 else 'pair'}`."
+        )
     n_overlap = 0
     if train_seqs is not None:
         n_overlap = len(set(seqs) & set(str(s) for s in train_seqs))
@@ -125,7 +210,19 @@ def load_validation(path: str | Path | None = None, train_seqs=None):
                 f"{p}: {n_overlap:,} validation sequences are also in the training corpus. "
                 f"Early stopping on them measures memorisation, not generalisation."
             )
-    return seqs, y, {"path": str(p), "label_id": stamp, "n": len(seqs), "n_train_overlap": 0}
+    return (
+        seqs,
+        y,
+        {
+            "path": str(p),
+            "label_id": stamp,
+            "label_provenance": YEAST_LABEL_PROVENANCE.get(stamp, ""),
+            "n": len(seqs),
+            "n_label_cols": cols,
+            "conditions": list(CONDITIONS[:cols]) if cols > 1 else [PANEL_CONDITION],
+            "n_train_overlap": 0,
+        },
+    )
 
 
 #: The DREAM test classes, in the order the panel reports them.

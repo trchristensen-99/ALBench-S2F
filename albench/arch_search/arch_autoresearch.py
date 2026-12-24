@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from albench.core.contrast import contrast_metrics, format_contrast  # noqa: E402
 from albench.core.paths import REPO_ROOT  # noqa: E402
 from albench.core.run_status import (  # noqa: E402
     PAUSED,
@@ -1028,8 +1029,9 @@ def main():
         choices=["k562", "yeast"],
         help="k562: the human data path (200-bp insert, chr holdout, V0c, 18 K562 eval sets). "
         "yeast: albench/yeast (150-bp DREAM window, measured validation, DREAM eval panel). "
-        "A --task yeast run REQUIRES --val_cache; the k562 default validates on human "
-        "chr19/21/X.",
+        "A --task yeast run never falls back to the human chr19/21/X validation set: with no "
+        "--val_cache it takes the yeast validation asset whose column count matches the "
+        "corpus (two-condition glucose/glycerol by default).",
     )
     ap.add_argument(
         "--no_test_sets",
@@ -1039,10 +1041,18 @@ def main():
         "than wrong.",
     )
     ap.add_argument("--max_params", type=int, default=40_000_000)
-    # How many conditions the model predicts at once. 1 keeps every existing run
-    # byte-identical; 2 is the human K562/HepG2 or yeast two-condition case the
-    # study is actually designed around.
-    ap.add_argument("--n_out", type=int, default=1)
+    # How many conditions the model predicts at once. THE POOL DECIDES: left unset, this
+    # takes the training pool's label-column count, so pointing the loop at the two-condition
+    # glucose/glycerol corpus gives a two-output run without a second flag to forget. Passed
+    # explicitly, it is checked against the pool and a disagreement is refused up front
+    # rather than surfacing as a broadcast error 20 GPU-minutes into training.
+    ap.add_argument(
+        "--n_out",
+        type=int,
+        default=None,
+        help="number of conditions predicted at once. Default: whatever the pool has "
+        "(1 for a single-condition corpus, 2 for the glucose/glycerol pair).",
+    )
     ap.add_argument(
         "--requeue",
         action="store_true",
@@ -1233,19 +1243,17 @@ def main():
     # the run would have looked fine and every reported number would have been nonsense.
     yeast = args.task == "yeast"
     if yeast:
-        from albench.yeast.data import load_corpus, load_eval_panel, load_validation
+        from albench.yeast.data import (
+            default_val_cache,
+            load_corpus,
+            load_eval_panel,
+            load_validation,
+        )
         from albench.yeast.encoding import onehot as yeast_onehot
         from albench.yeast.standard import CHANNELS as Y_CH
         from albench.yeast.standard import INPUT_LEN as Y_LEN
+        from albench.yeast.standard import PANEL_CONDITION, PANEL_CONDITION_COLUMN
 
-        if not args.val_cache:
-            raise SystemExit(
-                "--task yeast requires --val_cache: the default validation set is human "
-                "chr19/21/X, and a yeast run that takes it selects models on the wrong "
-                "organism with nothing in the output to say so. Build one with "
-                "`python scripts/yeast/build_yeast_corpus.py --what val` (CPU, under a "
-                "minute) or point it at the yeast_val_cache asset."
-            )
         if args.flank_ctx >= 0 or args.shift_max >= 0:
             raise SystemExit(
                 "--flank_ctx/--shift_max are the HUMAN input standard (20 real plasmid bases "
@@ -1254,12 +1262,31 @@ def main():
                 "the TATA box; see albench/yeast/standard.py. Drop both flags."
             )
         tr_s, tr_y, _cm = load_corpus(args.reservoir_cache, args.D)
-        va_s, va_y, _vc = load_validation(args.val_cache, train_seqs=tr_s)
+        # The corpus decides how many conditions there are, and the validation set follows
+        # it. With no --val_cache this never reaches for the human chr19/21/X default: it
+        # resolves the yeast validation asset with the matching column count, which for the
+        # study's default two-condition corpus is the glucose/glycerol set. Passed
+        # explicitly, a mismatched one is refused by name -- the architecture search must not
+        # be able to train on two conditions and select on one.
+        if not args.val_cache:
+            args.val_cache = str(default_val_cache(_cm["n_label_cols"]))
+            print(f"  --val_cache not given; using {args.val_cache}", flush=True)
+        va_s, va_y, _vc = load_validation(
+            args.val_cache, train_seqs=tr_s, n_cols=_cm["n_label_cols"]
+        )
         print(
             f"  task=yeast corpus={_cm['path']} labels={_cm['label_id']} n={_cm['n']:,} "
-            f"val={_vc['path']} n={_vc['n']:,}",
+            f"cols={_cm['n_label_cols']} ({', '.join(_cm['conditions'])}) "
+            f"val={_vc['path']} n={_vc['n']:,} cols={_vc['n_label_cols']}",
             flush=True,
         )
+        if _cm["n_label_cols"] > 1:
+            print(
+                f"  two-condition run: the DREAM eval panel is measured in {PANEL_CONDITION} "
+                f"only, so every test_* number scores column {PANEL_CONDITION_COLUMN}; the "
+                f"contrast endpoint r2_diff x var(diff) is on the validation set",
+                flush=True,
+            )
         if args.no_test_sets:
             tests = {}
         else:
@@ -1387,14 +1414,19 @@ def main():
 
     Xtr, ytr = _enc(tr_s), np.asarray(tr_y, np.float32)
     Xva, yva = _enc(va_s), np.asarray(va_y, np.float32)
-    # The pool decides how many conditions there are; --n_out only has to agree with it, so
-    # a mismatch is caught here rather than surfacing as a shape error inside training.
-    n_out = int(getattr(args, "n_out", 1))
+    # The pool decides how many conditions there are. Unset, --n_out takes the pool's column
+    # count, so a two-condition corpus gives a two-output run with no second flag to forget;
+    # set, it has to agree, and a mismatch is caught here rather than surfacing as a shape
+    # error inside training.
     _cols = 1 if ytr.ndim == 1 else ytr.shape[1]
+    if getattr(args, "n_out", None) is None:
+        args.n_out = _cols
+    n_out = int(args.n_out)
     if n_out != _cols:
         raise SystemExit(
-            f"--n_out {getattr(args, 'n_out', 1)} but the pool has {_cols} label column(s). "
-            f"Pass --n_out {_cols}, or point --reservoir_cache at a pool with the columns you want."
+            f"--n_out {n_out} but the pool has {_cols} label column(s). "
+            f"Pass --n_out {_cols}, drop the flag and let the pool decide, or point "
+            f"--reservoir_cache at a pool with the columns you want."
         )
     # The same check on the VALIDATION labels, which --val_cache can supply from a different
     # file entirely. Without it a 2-column run validated against a 1-column cache and every
@@ -1750,9 +1782,9 @@ def main():
                 )
                 print(f"    train-fail: exploded predictions on {_bad[0]} (|pred|>1e3)", flush=True)
                 continue
-            # Every one of the 18 evaluation sets is labelled in K562 ONLY, so a
-            # multi-condition model is scored on them through column 0 -- the column the
-            # loader pins to K562. Saying so here, and stamping it into the meta, is what
+            # Every evaluation set has labels in ONE condition: the 18 human sets are K562
+            # only, and the yeast DREAM panel is glucose only. A multi-condition model is
+            # therefore scored on them through column 0 and the meta says so, which is what
             # stops a two-column run being read later as if both columns had been tested.
             _c0 = (lambda v: v[:, 0] if np.ndim(v) > 1 else v) if n_out > 1 else (lambda v: v)
             r = pear(_c0(res["test_pred"]), te_oracle)
@@ -1761,12 +1793,19 @@ def main():
             # the r of their DIFFERENCE. Nothing computed the second number, so the hardest
             # part of the task it was set was never measured. The difference has far less
             # variance than either column, so it is not recoverable from the two column rs.
+            #
+            # And the reported endpoint is the ABSOLUTE recovered contrast,
+            # r2_diff x var(diff), not r_diff: a normalised score rewards the easy pair whose
+            # differences are smallest, which is the whole reason glucose/glycerol was chosen
+            # over complex/defined (1.433 against 0.248). albench/core/contrast.py.
             vr_cols = vr_diff = None
+            vcontrast = None
             if n_out > 1 and np.ndim(yva) > 1:
                 vp = np.asarray(res["val_pred"], float)
                 vr_cols = [pear(vp[:, j], np.asarray(yva, float)[:, j]) for j in range(n_out)]
                 if n_out == 2:
-                    vr_diff = pear(vp[:, 0] - vp[:, 1], yva[:, 0] - yva[:, 1])
+                    vcontrast = contrast_metrics(vp, np.asarray(yva, float))
+                    vr_diff = vcontrast["r_diff"]
             mid = f"r{rd:02d}_arch_{midx:02d}"
             meta = {
                 "model_id": mid,
@@ -1803,6 +1842,12 @@ def main():
                 "test_scored_column": 0 if n_out > 1 else None,
                 "val_pearson_per_col": vr_cols,
                 "val_pearson_diff": vr_diff,
+                # THE endpoint for a two-condition run: r2_diff x var(diff), in the label's
+                # own squared units. `val_contrast` keeps the parts (r_diff, var_diff, the
+                # stricter 1 - SSE/SST, and the calibration slope that caught a head which
+                # ranked correctly and scaled wrongly) so the number can be audited.
+                "val_contrast_recovered": None if vcontrast is None else vcontrast["recovered"],
+                "val_contrast": vcontrast,
                 "val_mse": info.get("best_val_mse"),
                 # Truncation, stated rather than inferred, in the shared vocabulary
                 # (albench/core/run_status.py): epochs_trained, epochs_requested,
@@ -1867,6 +1912,17 @@ def main():
                 f"{info.get('epochs_trained')}ep {time.time() - t0:.0f}s  {p['idea'][:46]}",
                 flush=True,
             )
+            if vcontrast is not None:
+                # The contrast is the number a two-condition library is bought for and it is
+                # NOT recoverable from the two column rs, so it is printed where the per-model
+                # line is read rather than left for the analysis stage.
+                print(
+                    "      per-condition "
+                    + " ".join(f"{v:.4f}" for v in (vr_cols or []))
+                    + "  contrast "
+                    + format_contrast(vcontrast),
+                    flush=True,
+                )
     print(f"DONE_ARCH trained={midx} elapsed={(time.time() - t_start) / 3600:.1f}h", flush=True)
     if not budget_hit and midx > 0:
         (out_p / "COMPLETE").write_text(f"rounds_run={rd + 1} models={midx} target={target}\n")

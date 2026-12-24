@@ -18,8 +18,14 @@ What differs from the human harness, deliberately:
 
 * input is the 150 bp DREAM window at 4 channels (``albench.yeast.standard``), no flank
   context and no shift -- see that module for why each is not merely a different number;
-* validation is a held-out slice of the DREAM validation split with MEASURED labels;
-* the eval panel is the DREAM test set by class, also measured.
+* validation is a held-out slice with MEASURED labels, of the same experiment the training
+  corpus comes from -- glucose/glycerol for the study's default two-condition corpus, the
+  DREAM validation split for a single-condition one;
+* the eval panel is the DREAM test set by class, also measured, and measured in ONE
+  condition. A two-condition student is therefore scored on it through
+  ``PANEL_CONDITION_COLUMN`` and the meta records which column that was. The second
+  condition is measured on the validation set, where the contrast endpoint
+  (``r2_diff x var(diff)``, ``albench.core.contrast``) lives.
 
 Predictions are reverse-complement averaged, as the human students' are, and the forward-only
 predictions are kept as ``fwd_*`` so the two can be told apart afterwards.
@@ -35,8 +41,15 @@ from typing import Any, Callable
 
 import numpy as np
 
+from albench.core.contrast import contrast_metrics, format_contrast
 from albench.yeast.encoding import onehot, reverse_complement
-from albench.yeast.standard import CHANNELS, INPUT_LEN
+from albench.yeast.standard import (
+    CHANNELS,
+    CONDITIONS,
+    INPUT_LEN,
+    PANEL_CONDITION,
+    PANEL_CONDITION_COLUMN,
+)
 
 #: Reference architectures, by name. Each is a module exposing ``SOURCE``: Python source
 #: defining a ``Net(nn.Module)`` taking no constructor arguments -- the same contract the
@@ -74,11 +87,49 @@ def load_arch(name_or_path: str) -> tuple[str, Callable[[], Any]]:
 
 
 def pearson(a, b) -> float:
-    a, b = np.asarray(a, np.float64).ravel(), np.asarray(b, np.float64).ravel()
+    """Pearson r, averaged over columns when the run predicts several conditions.
+
+    RAVELLING IS NOT AN OPTION HERE. With a two-condition run both arrays are (N, 2):
+    flattening them correlates condition 0 of one against condition 1 of the other wherever
+    the rows interleave, and centring on a single global mean subtracts one condition's
+    offset from the other. The per-column mean is the only reduction that means what the
+    single-condition case meant.
+
+    And where ONE side is multi-condition and the other is not -- a two-output model against
+    the single-condition eval panel -- this refuses rather than ravelling. Ravelling there
+    produced a shape mismatch of exactly the kind that reports a plausible number for a
+    comparison nobody made. The caller selects the column it means, in the open, in a line
+    someone can read (see ``PANEL_CONDITION_COLUMN``).
+
+    This mirrors ``albench.arch_search.arch_autoresearch.pear`` deliberately: the two
+    harnesses write artefacts the same analysis tools read, so they must not disagree about
+    what a reported r is.
+    """
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    a_multi = a.ndim > 1 and a.shape[-1] > 1
+    b_multi = b.ndim > 1 and b.shape[-1] > 1
+    if a_multi and b_multi:
+        if a.shape != b.shape:
+            raise ValueError(f"pearson() got {a.shape} against {b.shape}")
+        return float(np.mean([pearson(a[:, j], b[:, j]) for j in range(a.shape[1])]))
+    if a_multi != b_multi:
+        raise ValueError(
+            f"pearson() got {a.shape} against {b.shape}: one side is multi-condition and the "
+            f"other is not. Select the column you mean explicitly."
+        )
+    a, b = a.ravel(), b.ravel()
+    if a.shape != b.shape:
+        raise ValueError(f"pearson() got {a.shape} against {b.shape}")
     m = np.isfinite(a) & np.isfinite(b)
     if m.sum() < 3 or a[m].std() == 0 or b[m].std() == 0:
         return float("nan")
     return float(np.corrcoef(a[m], b[m])[0, 1])
+
+
+def _col(v, j: int):
+    """Column ``j`` of a multi-condition array; the array itself if it has one condition."""
+    v = np.asarray(v)
+    return v[:, j] if v.ndim > 1 and v.shape[-1] > 1 else v.ravel()
 
 
 def _atomic_savez(path: Path, **arrays) -> None:
@@ -242,12 +293,41 @@ def train_student(
     preds: dict[str, np.ndarray] = {}
     f, rv = predict(xva, rc=False), predict(xva, rc=True)
     preds["val_pred"], preds["fwd_val_pred"] = (f + rv) / 2, f
+    if n_out > 1 and preds["val_pred"].shape != yva.shape:
+        # A model that returns (B,) or (B,1) under a two-condition target survives the
+        # training loss (reshape broadcasts it) and then scores as if it had predicted both
+        # conditions. Stop here, with both shapes named, rather than writing that artefact.
+        raise RuntimeError(
+            f"{name}: the model's validation prediction is {preds['val_pred'].shape} but the "
+            f"labels are {yva.shape}. A {n_out}-condition model must return (batch,{n_out}); "
+            f"do not squeeze the output."
+        )
     report = {"val_pearson": pearson(preds["val_pred"], yva)}
+    contrast = None
+    if n_out > 1:
+        # Per-condition r, and THE endpoint a two-condition library is bought for: the
+        # absolute recovered contrast r2_diff x var(diff). A model can predict both columns
+        # well and still predict their difference badly -- the difference has far less
+        # variance than either column -- so it is not recoverable from the two column rs and
+        # has to be computed here or not at all.
+        report["val_pearson_per_col"] = [
+            pearson(preds["val_pred"][:, j], yva[:, j]) for j in range(n_out)
+        ]
+        report["val_conditions"] = list(CONDITIONS[:n_out])
+        if n_out == 2:
+            contrast = contrast_metrics(preds["val_pred"], yva)
+            report["val_contrast"] = contrast
+            report["val_r_diff"] = contrast["r_diff"]
+            report["val_contrast_recovered"] = contrast["recovered"]
     for k, (seqs, y) in panel.items():
         xk = torch.from_numpy(onehot(seqs, channels))
         f, rv = predict(xk, rc=False), predict(xk, rc=True)
         preds[f"test_pred_{k}"], preds[f"fwd_test_pred_{k}"] = (f + rv) / 2, f
-        report[f"test_{k}"] = pearson(preds[f"test_pred_{k}"], y)
+        # The DREAM eval panel is measured in ONE condition (glucose), so a two-condition
+        # student is scored on it through that column, and the meta records which one. Left
+        # implicit, this is the shape mismatch that killed the human multi-condition arm for
+        # a week; ravelled, it is a plausible number for a comparison nobody made.
+        report[f"test_{k}"] = pearson(_col(preds[f"test_pred_{k}"], PANEL_CONDITION_COLUMN), y)
     # `test_pred` without a suffix is what the shared analysis tools read as "the" test set.
     if "random" in panel:
         preds["test_pred"] = preds["test_pred_random"]
@@ -264,6 +344,16 @@ def train_student(
         "n_train": n_tr,
         "n_params": n_params,
         "n_out": n_out,
+        # Which condition column the single-condition DREAM eval panel scored, and the two
+        # numbers a two-condition run is judged on. Stamped rather than implied, so a
+        # two-column run can never be read later as if both columns had been tested.
+        "conditions": list(CONDITIONS[:n_out]) if n_out > 1 else [PANEL_CONDITION],
+        "panel_condition": PANEL_CONDITION,
+        "panel_scored_column": PANEL_CONDITION_COLUMN if n_out > 1 else None,
+        "val_pearson_per_col": report.get("val_pearson_per_col"),
+        "val_r_diff": None if contrast is None else contrast["r_diff"],
+        "val_contrast_recovered": None if contrast is None else contrast["recovered"],
+        "val_contrast": contrast,
         "pool": corpus_meta.get("path", ""),
         "corpus": corpus_meta,
         "val_cache": val_meta,
@@ -322,4 +412,12 @@ def train_student(
         + " ".join(f"{k}={report.get(f'test_{k}', float('nan')):.4f}" for k in panel)
         + f" ({time.time() - t0:.0f}s, {gpu}, {n_params:,} params)"
     )
+    if contrast is not None:
+        cols = report.get("val_pearson_per_col") or []
+        log(
+            f"{name} contrast ({'/'.join(CONDITIONS[:n_out])}): "
+            + " ".join(f"r_{c}={v:.4f}" for c, v in zip(CONDITIONS, cols))
+            + "  "
+            + format_contrast(contrast)
+        )
     return meta

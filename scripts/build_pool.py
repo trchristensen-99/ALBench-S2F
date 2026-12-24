@@ -58,7 +58,18 @@ def main() -> int:
     ap.add_argument("--set", action="append", metavar="KEY=VALUE", default=[])
     ap.add_argument("--out-dir", default="outputs/pools")
     ap.add_argument("--oracle", default="ag_s2")
-    ap.add_argument("--oracle-id", default="oracle_v3")
+    # Left to default to the human oracle's id, a yeast pool claimed to have been labelled
+    # by `oracle_v3`, the K562 oracle -- a wrong provenance stamp on a correct pool, which is
+    # the kind of thing nobody can un-believe later. The stamp now follows --task unless it
+    # is given explicitly. albench/yeast/data.py still refuses a yeast pool stamped
+    # `oracle_v3` by name, so the guard and the default now say the same thing.
+    ap.add_argument(
+        "--oracle-id",
+        default=None,
+        help="label-space stamp written into the pool. Default: oracle_v3 for --task k562, "
+        "yeast_dream_rnn_ye43_10fold for --task yeast. It records WHICH MODEL produced the "
+        "labels, so set it rather than correcting it afterwards.",
+    )
     ap.add_argument(
         "--guide-model",
         default=None,
@@ -78,6 +89,9 @@ def main() -> int:
         help="exit successfully if this pool already exists (makes array resubmission safe)",
     )
     args = ap.parse_args()
+    if args.oracle_id is None:
+        args.oracle_id = "yeast_dream_rnn_ye43_10fold" if args.task == "yeast" else "oracle_v3"
+        logger.info("  --oracle-id not given; stamping %s (--task %s)", args.oracle_id, args.task)
 
     params = {}
     for item in args.set:

@@ -6,11 +6,19 @@ analysis tools read -- see ``albench/yeast/harness.py`` for the layout and what 
 the human harness.
 
     python scripts/yeast/bench33_yeast.py --D 30000 --arch dream_rnn --cfg e60 \
-        --seeds 0=123456,1=654321 --corpus outputs/yeast_corpus/random_d600000.npz
+        --seeds 0=123456,1=654321
 
-With no ``--corpus`` it resolves the ``yeast_corpus`` asset and takes ``random_d{D}.npz``
-from it; with no ``--val`` it resolves ``yeast_val_cache``. Both report how to obtain
-themselves if they are missing, which is the whole reason they are declared assets.
+THE DEFAULT IS THE TWO-CONDITION CORPUS, because that is the setting the real experiments
+run in: with no ``--corpus`` this resolves the ``yeast_corpus`` asset and takes
+``pair_GluGly_d{D}.npz`` from it -- glucose and glycerol, measured, two label columns. Pass
+``--family random`` for the single-condition DREAM corpus, which is still supported and is
+the right thing for pretraining and for comparison with the published challenge.
+
+With no ``--val`` the validation set is chosen by the corpus's COLUMN COUNT, not by its
+name: a one-column corpus gets ``yeast_val_cache`` and a two-column corpus gets
+``yeast_pair_val_cache``. Pass one explicitly and it is checked against the corpus and
+refused if they disagree, rather than being reshaped to fit. All of these are declared
+assets, so a missing one reports how to obtain itself.
 """
 
 from __future__ import annotations
@@ -26,6 +34,8 @@ sys.path.insert(0, str(REPO))
 from albench.paths import resolve  # noqa: E402
 from albench.yeast.data import (  # noqa: E402
     PANEL_CLASSES,
+    PANEL_CONDITION,
+    PANEL_CONDITION_COLUMN,
     load_corpus,
     load_eval_panel,
     load_validation,
@@ -35,6 +45,11 @@ from albench.yeast.harness import RECIPES, save_labels, train_student  # noqa: E
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("bench33_yeast")
 
+#: The default corpus family. Two-condition glucose/glycerol, because that is the setting the
+#: real experiments run in -- a single-condition default optimises students that cannot be
+#: selected on the contrast objective at all.
+DEFAULT_FAMILY = "pair_GluGly"
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -42,8 +57,21 @@ def main() -> int:
     ap.add_argument("--arch", default="dream_rnn", help="reference name or path to a Net file")
     ap.add_argument("--cfg", default="e60", choices=sorted(RECIPES))
     ap.add_argument("--seeds", default="0=123456", help="comma list of index=seed")
+    ap.add_argument(
+        "--family",
+        default=DEFAULT_FAMILY,
+        help="corpus family inside the yeast_corpus asset, used when --corpus is not given. "
+        f"The default {DEFAULT_FAMILY!r} is the two-condition glucose/glycerol corpus, which "
+        "is the setting the experiments run in. 'random' is the single-condition DREAM "
+        "corpus.",
+    )
     ap.add_argument("--corpus", default=None)
-    ap.add_argument("--val", default=None)
+    ap.add_argument(
+        "--val",
+        default=None,
+        help="validation set. Default: the yeast validation asset whose column count matches "
+        "the corpus (yeast_pair_val_cache for two conditions, yeast_val_cache for one).",
+    )
     ap.add_argument("--panel", default=None)
     ap.add_argument("--classes", default=",".join(PANEL_CLASSES))
     ap.add_argument(
@@ -59,10 +87,12 @@ def main() -> int:
     a = ap.parse_args()
 
     corpus_path = (
-        Path(a.corpus) if a.corpus else Path(resolve("yeast_corpus")) / f"random_d{a.D}.npz"
+        Path(a.corpus) if a.corpus else Path(resolve("yeast_corpus")) / f"{a.family}_d{a.D}.npz"
     )
     tr_s, tr_y, c_meta = load_corpus(corpus_path, a.D)
-    va_s, va_y, v_meta = load_validation(a.val, train_seqs=tr_s)
+    # The corpus decides how many conditions there are; the validation set agrees with it or
+    # is refused by name. Nothing here reshapes one into the other.
+    va_s, va_y, v_meta = load_validation(a.val, train_seqs=tr_s, n_cols=c_meta["n_label_cols"])
     panel = load_eval_panel(
         a.panel, classes=tuple(a.classes.split(",")), max_per_class=a.max_per_class or None
     )
@@ -81,14 +111,24 @@ def main() -> int:
     out = Path(a.out_root) / f"yeast_{a.arch}_{a.cfg}_{a.D // 1000}k_{tag}"
     save_labels(out, va_y, panel)
     log.info(
-        "corpus=%s (%s) D=%d val=%s n=%d panel=%s",
+        "corpus=%s (%s) D=%d cols=%d (%s) val=%s n=%d cols=%d panel=%s",
         corpus_path.name,
         c_meta["label_id"],
         len(tr_s),
+        c_meta["n_label_cols"],
+        ", ".join(c_meta["conditions"]),
         Path(v_meta["path"]).name,
         v_meta["n"],
+        v_meta["n_label_cols"],
         {k: len(v[0]) for k, v in panel.items()},
     )
+    if c_meta["n_label_cols"] > 1:
+        log.info(
+            "two-condition run: the eval panel is measured in %s only, so it scores column "
+            "%d; the contrast endpoint r2_diff x var(diff) is reported on the validation set",
+            PANEL_CONDITION,
+            PANEL_CONDITION_COLUMN,
+        )
 
     recipe = dict(RECIPES[a.cfg], name=a.cfg)
     for kv in a.seeds.split(","):

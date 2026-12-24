@@ -469,19 +469,62 @@ _add(
         env_var="ALBENCH_YEAST_VAL_CACHE",
         default_relpath="yeast/corpus/val_dream20k.npz",
         description=(
-            "The yeast validation set the architecture loop selects on: 20,000 held-out DREAM "
-            "validation rows with measured labels, disjoint from every corpus and from the "
-            "eval panel. Pass it as --val_cache; the loop's own default is human chr19/21/X."
+            "The SINGLE-CONDITION yeast validation set: 20,000 held-out DREAM 2022 validation "
+            "rows (glucose) with measured labels, ONE label column, disjoint from every corpus "
+            "and from the eval panel. It goes with the single-condition `random_d*` corpora. "
+            "The study's default is the two-condition pair, whose validation set is "
+            "yeast_pair_val_cache; these two are told apart by COLUMN COUNT, and a run that "
+            "mixes them is refused rather than reshaped."
         ),
         how_to_get=(
             "Built by `python scripts/yeast/build_yeast_corpus.py --what val` from "
             "yeast_val_raw.\n"
             "        CPU only, under a minute."
         ),
-        required_by=("albench.arch_search.arch_autoresearch --task yeast",),
+        required_by=(
+            "albench.arch_search.arch_autoresearch --task yeast, on a single-condition corpus",
+        ),
         repo_relpaths=("outputs/yeast_corpus/val_dream20k.npz",),
         fallbacks=(
             "/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_corpus/val_dream20k.npz",
+        ),
+    )
+)
+
+_add(
+    Asset(
+        key="yeast_pair_val_cache",
+        env_var="ALBENCH_YEAST_PAIR_VAL_CACHE",
+        default_relpath="yeast/corpus/val_glugly20k.npz",
+        # WHY THIS EXISTS. Until 2026-12-24 there was no two-condition yeast validation set,
+        # and the handoff's start-here command therefore paired a (600000,) single-condition
+        # corpus with a (20000,) single-condition validation set: the architecture search
+        # optimised single-condition students and could not select on the contrast objective
+        # at all. This is the same shape mismatch that silently killed multi-condition on the
+        # human side for a week -- training got 2 label columns, validation returned 1, and
+        # the error named only the validation set's size.
+        description=(
+            "THE DEFAULT yeast validation set: 20,000 held-out glucose/glycerol rows with "
+            "TWO measured label columns, carved from the tail of the same shuffled de Boer "
+            "pool the pair corpora come from, so no pair corpus at any size can contain one "
+            "of them. Audited at 0 exact and 0 one-substitution overlaps against the corpora, "
+            "the DREAM eval panel and the DREAM validation set. This is what makes the "
+            "contrast endpoint (r2_diff x var(diff)) selectable."
+        ),
+        how_to_get=(
+            "Built together with the pair corpora by\n"
+            "        `python scripts/yeast/build_yeast_corpus.py --what pair` from\n"
+            "        yeast_deboer_conditions/pair_GluGly.tsv. CPU only, a few minutes; the\n"
+            "        same command writes pair_GluGly_d*.npz and asserts the split is\n"
+            "        disjoint exactly and one substitution out."
+        ),
+        required_by=(
+            "albench.arch_search.arch_autoresearch --task yeast (two-condition, the default)",
+            "scripts/yeast/bench33_yeast.py",
+        ),
+        repo_relpaths=("outputs/yeast_corpus/val_glugly20k.npz",),
+        fallbacks=(
+            "/grid/wsbs/home_norepl/christen/ALBench-S2F/outputs/yeast_corpus/val_glugly20k.npz",
         ),
     )
 )
@@ -494,14 +537,24 @@ _add(
         description=(
             "Nested yeast training corpora, one .npz per strategy and size "
             "(`{strategy}_d{D}.npz`). Nested means every size is a prefix of the next, so a "
-            "size comparison varies only the amount of data."
+            "size comparison varies only the amount of data. THE DEFAULT FAMILY IS "
+            "`pair_GluGly` -- two measured label columns, glucose and glycerol, stamped "
+            "`deboer_measured` (GEO GSE104878) -- because that is the setting the real "
+            "experiments run in. The single-condition `random` family (one column, stamped "
+            "`dream_measured`, Zenodo 10633252) is kept and supported: it is the right thing "
+            "for pretraining and for comparison with the published DREAM challenge, but it "
+            "cannot be selected on the contrast objective and is not the default."
         ),
         how_to_get=(
-            "Built by `python scripts/yeast/build_yeast_corpus.py --what pool` from "
-            "yeast_train\n"
-            "        (measured labels, CPU only), or by scripts/build_pool.py --task yeast\n"
-            "        --oracle dream_rnn for generated reservoirs (needs a GPU and "
-            "yeast_oracle)."
+            "Two-condition (the default):\n"
+            "          `python scripts/yeast/build_yeast_corpus.py --what pair` from\n"
+            "          yeast_deboer_conditions; it also writes yeast_pair_val_cache.\n"
+            "        Single-condition:\n"
+            "          `python scripts/yeast/build_yeast_corpus.py --what pool` from "
+            "yeast_train.\n"
+            "        Both are measured labels and CPU-only. Generated reservoirs instead go\n"
+            "        through scripts/build_pool.py --task yeast --oracle dream_rnn\n"
+            "        --oracle-id yeast_dream_rnn_ye43_10fold (needs a GPU and yeast_oracle)."
         ),
         required_by=("scripts/yeast/bench33_yeast.py", "the yeast architecture search"),
         repo_relpaths=("outputs/yeast_corpus",),
