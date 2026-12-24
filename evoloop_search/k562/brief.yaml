@@ -60,9 +60,14 @@ data:
   name: Gosai 2024 K562 episomal MPRA, 200 bp inserts, oracle_v3 ensemble labels
   accession: null
   preprocessing: the 240 bp input standard (albench/arch_search/harness_standard.py)
-  splits: a nested pool under outputs/grid_pools/k562_nested; 10% held out as validation with
-    a fixed seed, identical across designs; chr7/13 test and chr19/21/X validation chromosomes
-    excluded upstream
+  # Say what the loader actually does. The old text here described a 10% carve of the
+  # training pool, which is the branch load_chr_train_pool refuses: it selects a model on
+  # the chromosomes it trained on, and on a different validation set from every model the
+  # study has produced.
+  splits: training rows are drawn from the pool named by EVO_POOL (a K562 reservoir cache,
+    as our loop's --reservoir_cache takes); validation is the real chr19/21/X held-out
+    chromosome set, identical for every design and for every model our own loop has trained;
+    chr7/13 are test and are never seen
 
 depositor:
   name: null

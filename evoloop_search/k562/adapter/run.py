@@ -288,19 +288,25 @@ def main() -> int:
     os.makedirs(cell, exist_ok=True)
     num = int((re.findall(r"\d+", os.path.basename(job.out.rstrip("/"))) or ["0"])[-1])
     mid = f"r00_arch_{num:03d}"
+
+    def savez(name: str, arrays: dict) -> None:
+        # The temporary name ends in .npz on purpose: savez_compressed APPENDS .npz to a path
+        # that does not, so a ".part" suffix would be saved as ".part.npz" and the rename
+        # below would fail on a file that was never written.
+        # The pid is in the temporary name because designs share this directory and run at the
+        # same time: two of them writing one fixed temporary name would interleave.
+        tmp = os.path.join(cell, "%s.%d.part.npz" % (name, os.getpid()))
+        np.savez_compressed(tmp, **arrays)
+        os.replace(tmp, os.path.join(cell, name + ".npz"))
+
     if not os.path.exists(os.path.join(cell, "labels.npz")):
         lab = {"val_labels": yva, "test_oracle": te_oracle, "test_true": te_true}
         for name, (_sq, lv) in tests.items():
             lab[f"oracle_{name}"] = lv
-        np.savez_compressed(os.path.join(cell, "labels.npz.part"), **lab)
-        os.replace(os.path.join(cell, "labels.npz.part"), os.path.join(cell, "labels.npz"))
+        savez("labels", lab)
     preds = {"val_pred": vp, "test_pred": te_pred}
     preds.update({f"pred_{k}": v for k, v in set_pred.items()})
-    np.savez_compressed(
-        os.path.join(cell, mid + ".npz.part"),
-        **{k: np.asarray(v, np.float32) for k, v in preds.items()},
-    )
-    os.replace(os.path.join(cell, mid + ".npz.part"), os.path.join(cell, mid + ".npz"))
+    savez(mid, {k: np.asarray(v, np.float32) for k, v in preds.items()})
     meta = {
         "model_id": mid,
         "strategy": "evoloop_search",  # not arch_search: the one field that says which search
