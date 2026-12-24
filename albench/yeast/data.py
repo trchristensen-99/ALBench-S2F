@@ -54,9 +54,11 @@ def check_label_stamp(z, path) -> str:
         raise YeastLabelSpaceError(
             f"{path} is stamped 'oracle_v3', the HUMAN K562 oracle. Either this is a human pool "
             f"passed to the yeast path, or it is a yeast pool that `scripts/build_pool.py` "
-            f"stamped with its default --oracle-id. Check which with the pool's `task` field "
-            f"before using it; if it is yeast, re-stamp with "
-            f"`scripts/yeast/restamp_pool.py` after confirming which oracle actually labelled it."
+            f"stamped with its default --oracle-id, which is the human oracle's id. The pool's "
+            f"`task` field tells them apart. If it is yeast, REBUILD it with "
+            f"`--oracle-id yeast_dream_rnn_ye43_10fold` rather than editing the stamp: the "
+            f"stamp records which model produced the labels, and correcting the record without "
+            f"knowing that is how a wrong label space survives the guard that exists for it."
         )
     raise YeastLabelSpaceError(
         f"{path} has label stamp {s!r}; expected one of {sorted(YEAST_LABEL_IDS)}. A yeast "

@@ -301,11 +301,11 @@ do not exist, so no yeast ranking can be called yet. Measuring them is cheap and
 thing worth spending GPU on: replicate cells of one configuration, which §1.2 says you need as
 the denominator anyway.
 
-**(e) `scripts/yeast/restamp_pool.py` is referenced by an error message and does not exist.**
-`albench/yeast/data.py` tells you to re-stamp a mis-stamped pool with it. If you hit that
-message, the pool was almost certainly built with `build_pool.py`'s default `--oracle-id`
-(`oracle_v3`, the human oracle); rebuild it with
-`--oracle-id yeast_dream_rnn_ye43_10fold` rather than editing the stamp.
+**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**
+Build a yeast pool without passing it and the pool claims to have been labelled by
+`oracle_v3`, the K562 oracle. The five pools on disk were built with it set correctly, and
+`albench/yeast/data.py` refuses a wrongly-stamped pool by name, so nothing silent gets
+through — but the default is a trap and the fix belongs in `build_pool.py`.
 
 ### 3.3 What was actually run, and what it produced
 
