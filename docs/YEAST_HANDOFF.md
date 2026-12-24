@@ -684,27 +684,35 @@ evaluator calls our trainer. So one number sizes both:
 evoloop costs agent dollars on top. Measured on five real agent-backed searches of exactly this
 kind on our cluster (`scratchpad/dec24/ev210_cost_summary.py` re-reads them):
 
-| run | evaluations | agent calls | agent cost | per design |
-|---|---|---|---|---|
-| `evo_cc24` | 24 | 39 | $9.23 | $0.38 |
-| `evo_cc24_r2` | 24 | 30 | $10.87 | $0.45 |
-| `evo_cc24_r3` | 24 | 29 | $10.44 | $0.43 |
-| `evo_lin24` | 24 | 29 | $9.16 | $0.38 |
-| `evo_cc52` | 49 of 52 | 59 | $21.01 | $0.43 |
+| run | evaluations | agent calls | agent cost | per design | median GPU min/design |
+|---|---|---|---|---|---|
+| `evo_cc24` | 24 | 39 | $9.23 | $0.38 | 1.0 |
+| `evo_cc24_r2` | 24 | 30 | $10.87 | $0.45 | 1.4 |
+| `evo_cc24_r3` | 24 | 29 | $10.44 | $0.43 | 1.8 |
+| `evo_lin24` | 24 | 29 | $9.16 | $0.38 | 0.9 |
+| `evo_cc52` | 49 of 52 | 59 | $21.01 | $0.43 | 1.0 |
 
-So **$0.38–0.45 per design, about $40 per 100** — small beside the GPU time, and capped by
-`budget.model_dollars`, which pauses the search rather than overrunning. `evoloop plan` estimates
-it before you confirm; the estimate is documented as right to within about a factor of two.
+So **$0.38–0.45 per design, about $40 per 100**, capped by `budget.model_dollars`, which pauses
+the search rather than overrunning it. `evoloop plan` estimates the figure before you confirm;
+the estimate is documented as right to within about a factor of two.
 
-**The binding constraint in all five runs was the LLM quota, not the GPUs.** `evo_cc52` stopped at
-49 of its 52 evaluations with *"agent calls are paused for the account's limit — You've hit your
-session limit · resets 2:20pm"*. This changes how you parallelise: GPUs are not what limits an
-evoloop search, one controller writing designs is. Two consequences —
+**Read that last column before you copy the conclusion.** Those five runs were human `D=10,000`
+with an 800-step allowance: about **one GPU-minute per design against about $0.40 of agent time**,
+so the agent cost roughly 25× the compute and the search was bound by the LLM session limit, not
+by hardware. `evo_cc52` stopped at 49 of its 52 evaluations on exactly that: *"agent calls are
+paused for the account's limit — You've hit your session limit · resets 2:20pm"*.
 
-- Give evoloop **fewer GPU slots than you think it needs** and spend the rest on our loop, which
-  has no agent in its critical path between rounds.
-- If both loops draw on the same Claude subscription they contend for *agent calls*, not GPUs.
-  Stagger their starts, or point one at an API key of its own.
+**A real yeast search inverts this.** At `D=600,000` with a full anneal a design is hours, not a
+minute, so the GPU is the constraint and $40 per 100 designs is a rounding error. Which regime you
+are in decides how you parallelise:
+
+| | small/short evaluations (minutes per design) | a real yeast search (hours per design) |
+|---|---|---|
+| what binds | the agent quota: one controller writing designs | GPUs |
+| so | give evoloop few GPU slots and spend the rest on our loop, which has no agent in its critical path between rounds; stagger the two loops' starts, or give one an API key of its own | run both loops at once and fill the queue; a shared subscription is not the problem |
+
+Pilot at the small end to shake out the plumbing, then size the real wave from `cap_audit.py` on
+your own GPU — not from the table above.
 
 ### Capacity tiers
 
