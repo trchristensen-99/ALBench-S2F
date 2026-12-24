@@ -1017,6 +1017,27 @@ def main():
     ap.add_argument("--rounds", type=int, default=12)
     ap.add_argument("--per_round", type=int, default=4)
     ap.add_argument("--seq_len", type=int, default=200)
+    # Which organism's data path to run. This used to be implicit -- every loader below was
+    # human K562 and a yeast pool passed as --reservoir_cache produced a full run of
+    # meaningless test numbers without crashing and without a warning. It is a flag and not
+    # an inference from the pool, because a pool that is not stamped would then pick the path
+    # by guesswork, and the guess that goes wrong is the silent one.
+    ap.add_argument(
+        "--task",
+        default="k562",
+        choices=["k562", "yeast"],
+        help="k562: the human data path (200-bp insert, chr holdout, V0c, 18 K562 eval sets). "
+        "yeast: albench/yeast (150-bp DREAM window, measured validation, DREAM eval panel). "
+        "A --task yeast run REQUIRES --val_cache; the k562 default validates on human "
+        "chr19/21/X.",
+    )
+    ap.add_argument(
+        "--no_test_sets",
+        action="store_true",
+        help="skip the eval panel entirely and select on validation alone. Useful to get a "
+        "run moving before a panel exists; every test_* number is then simply absent rather "
+        "than wrong.",
+    )
     ap.add_argument("--max_params", type=int, default=40_000_000)
     # How many conditions the model predicts at once. 1 keeps every existing run
     # byte-identical; 2 is the human K562/HepG2 or yeast two-condition case the
@@ -1149,13 +1170,7 @@ def main():
     )
     args = ap.parse_args()
 
-    from scaling_hp_search import (
-        _atomic_savez,
-        _atomic_write_text,
-        load_all_test_sets,
-        load_chr_test_genomic,
-        load_chr_train_pool,
-    )
+    from scaling_hp_search import _atomic_savez, _atomic_write_text
 
     os.makedirs(args.out_dir, exist_ok=True)
     import torch as _t
@@ -1210,34 +1225,98 @@ def main():
             return
         print(f"  [requeue] job {jid} requeued; checkpoints kept", flush=True)
 
-    tr_s, tr_y, va_s, va_y = load_chr_train_pool(
-        args.D,
-        ref_only=True,
-        val_frac=0.1,
-        seed=0,
-        reservoir_cache=args.reservoir_cache,
-        chr_val=True,
-    )
-    if args.val_cache:  # alternative validation set (albench/arch_search/val_cache.py); the default chr19/21/X path above is untouched
-        from albench.arch_search.val_cache import guard_out_dir, load_val_cache
+    # ---- data path, by task -------------------------------------------------------
+    # Everything below used to be the human path unconditionally. A yeast pool ran through
+    # it happily: human 200-mers one-hot at the yeast length, human eval sets scored against
+    # a yeast-trained model, meaningless numbers in labels.npz and in every test metric, no
+    # crash and no warning. Selection would still have been correct (it is on validation), so
+    # the run would have looked fine and every reported number would have been nonsense.
+    yeast = args.task == "yeast"
+    if yeast:
+        from albench.yeast.data import load_corpus, load_eval_panel, load_validation
+        from albench.yeast.encoding import onehot as yeast_onehot
+        from albench.yeast.standard import CHANNELS as Y_CH
+        from albench.yeast.standard import INPUT_LEN as Y_LEN
 
-        va_s, va_y, _vc = load_val_cache(args.val_cache, train_seqs=tr_s)
-        guard_out_dir(args.out_dir, _vc)
+        if not args.val_cache:
+            raise SystemExit(
+                "--task yeast requires --val_cache: the default validation set is human "
+                "chr19/21/X, and a yeast run that takes it selects models on the wrong "
+                "organism with nothing in the output to say so. Build one with "
+                "`python scripts/yeast/build_yeast_corpus.py --what val` (CPU, under a "
+                "minute) or point it at the yeast_val_cache asset."
+            )
+        if args.flank_ctx >= 0 or args.shift_max >= 0:
+            raise SystemExit(
+                "--flank_ctx/--shift_max are the HUMAN input standard (20 real plasmid bases "
+                "each side of a 200-bp insert, shifted +-10). The yeast construct has 223 "
+                "real bases in total and its variable region sits at a fixed distance from "
+                "the TATA box; see albench/yeast/standard.py. Drop both flags."
+            )
+        tr_s, tr_y, _cm = load_corpus(args.reservoir_cache, args.D)
+        va_s, va_y, _vc = load_validation(args.val_cache, train_seqs=tr_s)
         print(
-            f"  val_cache={_vc['path']} variant={_vc['variant']} n={_vc['n']:,} sha={_vc['sha1_16']} oracle={_vc['oracle_id']} "
-            f"test_overlap={_vc['n_test_overlap']} train_overlap={_vc['n_train_overlap']}",
+            f"  task=yeast corpus={_cm['path']} labels={_cm['label_id']} n={_cm['n']:,} "
+            f"val={_vc['path']} n={_vc['n']:,}",
             flush=True,
         )
-    elif os.path.exists(os.path.join(args.out_dir, "val_cache.json")):
-        raise SystemExit(
-            f"{args.out_dir} was started with --val_cache; pass the same --val_cache or use a fresh --out_dir"
+        if args.no_test_sets:
+            tests = {}
+        else:
+            tests = load_eval_panel()
+            print(
+                "  yeast eval panel: "
+                + ", ".join(f"{k}={len(v[0]):,}" for k, v in tests.items())
+                + "  (measured DREAM labels; there is NO out-of-distribution set here)",
+                flush=True,
+            )
+        # The human run reports a held-out genomic set separately, with both oracle and
+        # experimental labels. Yeast has one label per sequence and it is the experiment, so
+        # the two columns are the same array and `random` stands in for "the" test set.
+        te_s, te_y = tests.get("random", ([], np.zeros(0, np.float32)))
+        te_oracle = te_true = np.asarray(te_y, np.float32)
+        args.seq_len = Y_LEN
+        args.channels = Y_CH
+    else:
+        from scaling_hp_search import (
+            load_all_test_sets,
+            load_chr_test_genomic,
+            load_chr_train_pool,
         )
-    te_s, te_oracle, te_true = load_chr_test_genomic()
-    tests = load_all_test_sets()
+
+        tr_s, tr_y, va_s, va_y = load_chr_train_pool(
+            args.D,
+            ref_only=True,
+            val_frac=0.1,
+            seed=0,
+            reservoir_cache=args.reservoir_cache,
+            chr_val=True,
+        )
+        if args.val_cache:  # alternative validation set (albench/arch_search/val_cache.py); the default chr19/21/X path above is untouched
+            from albench.arch_search.val_cache import guard_out_dir, load_val_cache
+
+            va_s, va_y, _vc = load_val_cache(args.val_cache, train_seqs=tr_s)
+            guard_out_dir(args.out_dir, _vc)
+            print(
+                f"  val_cache={_vc['path']} variant={_vc['variant']} n={_vc['n']:,} sha={_vc['sha1_16']} oracle={_vc['oracle_id']} "
+                f"test_overlap={_vc['n_test_overlap']} train_overlap={_vc['n_train_overlap']}",
+                flush=True,
+            )
+        elif os.path.exists(os.path.join(args.out_dir, "val_cache.json")):
+            raise SystemExit(
+                f"{args.out_dir} was started with --val_cache; pass the same --val_cache or use a fresh --out_dir"
+            )
+        te_s, te_oracle, te_true = load_chr_test_genomic()
+        tests = {} if args.no_test_sets else load_all_test_sets()
     from albench.arch_search.harness_standard import FLANK_CTX as STD_F
     from albench.arch_search.harness_standard import SHIFT_MAX as STD_S
 
-    if args.no_context:
+    if yeast:
+        # The yeast standard IS no human flank context: the window is already the whole
+        # construct the oracle reads. Leaving the human default to apply here would attach
+        # human plasmid to yeast promoters, which is the single worst version of this bug.
+        args.flank_ctx = args.shift_max = -1
+    elif args.no_context:
         args.flank_ctx = args.shift_max = -1
     elif (
         args.flank_ctx < 0 and args.shift_max < 0
@@ -1276,6 +1355,8 @@ def main():
         )
 
     def _enc(seqs):
+        if yeast:
+            return yeast_onehot(seqs, args.channels)
         return (
             wide_onehot(seqs, args.ctx_F + args.ctx_S) if args.wide else one_hot(seqs, args.seq_len)
         )
@@ -1690,6 +1771,11 @@ def main():
             meta = {
                 "model_id": mid,
                 "strategy": "arch_search",
+                # Stamped, because "which organism's data path produced this number?" must be
+                # answerable from the artefact. Reading it off the launcher is exactly how six
+                # other settings in this loop were silently wrong at some point.
+                "task": args.task,
+                "input_length": args.seq_len,
                 "round": rd,
                 "idea": p["idea"],
                 "why": p.get("why", ""),
@@ -1736,11 +1822,13 @@ def main():
                 "harness": args.harness,
             }
             if args.val_cache:
+                # The two paths describe their validation set with different keys; copy
+                # whichever are present rather than assuming the human ones and losing the
+                # whole stamp to a KeyError.
                 meta["val_cache"] = {
-                    "path": _vc["path"],
-                    "sha1_16": _vc["sha1_16"],
-                    "variant": _vc["variant"],
-                    "n": _vc["n"],
+                    k: _vc[k]
+                    for k in ("path", "sha1_16", "variant", "n", "label_id", "oracle_id")
+                    if k in _vc
                 }
             _atomic_savez(
                 Path(args.out_dir) / f"{mid}.npz",
