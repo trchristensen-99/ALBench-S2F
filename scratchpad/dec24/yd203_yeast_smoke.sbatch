@@ -16,12 +16,13 @@
 # MaxJobsPU of 40 and default at its 8, so a job there would only pend. migq's 28 H100-NVL
 # 1g.12gb slices are otherwise idle and a smoke test is exactly what they are for -- 3 to 6
 # times slower than a full H100 and completely out of the wave's way. migq refuses the `mig`
-# QOS itself (probed 2026-11-08), so the QOS is `fast`, which has job slots free; the slice's
-# gres is its own TRES counter, so it does not charge fast's h100=2 cap.
+# QOS itself (probed 2026-11-08). `fast` and `default` are both at their GPU cap under the
+# cshlsbs account (gres/gpu=4 and 8, all taken by the wave), so this runs under the koolab
+# account's bio_ai QOS, which this user is associated with and has no jobs on.
 #SBATCH --job-name=yd203
 #SBATCH --partition=migq
-#SBATCH --account=cshlsbs
-#SBATCH --qos=fast
+#SBATCH --account=koolab
+#SBATCH --qos=bio_ai
 #SBATCH --gres=gpu:nvidia_h100_nvl_1g.12gb:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=40G
