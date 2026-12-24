@@ -236,7 +236,7 @@ produced, so none of this rests on "the code is there".
 | **yeast input standard** (150 bp DREAM window, 4 channels, no flank context, no shift) | `albench/yeast/standard.py` | the one place the constants live. A proposal cannot change it; a run that differs says so with a flag |
 | **yeast encoder**, vectorised | `albench/yeast/encoding.py` | asserted row-for-row identical to `data/yeast.py` and to the oracle's own encoder (`tests/test_yeast_standard.py`, 8 tests) |
 | **yeast corpus / validation / eval-panel loaders**, with label-stamp guards | `albench/yeast/data.py` | refuses a human pool, the superseded yeast oracle, and anything unstamped — **no `HP_ALLOW_UNSTAMPED` needed** |
-| **yeast student harness** | `albench/yeast/harness.py`, CLI `scripts/yeast/bench33_yeast.py` | writes the same `labels.npz` / `r*_menu_*.npz` / `_meta.json` layout the human harness does, so `ar195_*` read it unchanged |
+| **yeast student harness** | `albench/yeast/harness.py`, CLI `scripts/yeast/bench33_yeast.py` | writes the same `labels.npz` / `r*_menu_*.npz` / `_meta.json` layout the human harness does — but see §3.2(f) on `ar195_verify` |
 | **`--task yeast`** on the architecture loop | `albench/arch_search/arch_autoresearch.py` | routes training, validation and the eval panel through `albench/yeast`; refuses the human input standard and a missing `--val_cache` by name |
 | **yeast assets declared** | `albench/core/paths.py` | 8 of them; `albench doctor` now says something true about yeast |
 | **nested yeast corpora**, measured labels, CPU-only build | `scripts/yeast/build_yeast_corpus.py`, `outputs/yeast_corpus/` | `random` 30k→1M and `pair_GluGly` 30k→600k, nestedness asserted at build time |
@@ -300,6 +300,18 @@ decides anything — can be run today.
 do not exist, so no yeast ranking can be called yet. Measuring them is cheap and is the first
 thing worth spending GPU on: replicate cells of one configuration, which §1.2 says you need as
 the denominator anyway.
+
+**(f) `ar195_verify.py` encodes the HUMAN standard and will flag a yeast cell.**
+The artefact *layout* is shared — a yeast meta carries `val_pearson`, `n_params`, `best_epoch`,
+`report`, `history`, `cap_hit`, plus `task` and `input_length` — so `ar195_truncation`,
+`ar195_axes` and `ar195_diversity` read yeast cells. `ar195_verify` does not: it asserts
+`wide`, `ctx_F/ctx_S == (20, 10)` and `seq_len == 240`, which are the human input standard and
+are deliberately false for yeast. Fixing it is a small edit (make the expected values a
+per-task table keyed on the `task` field the loop now stamps) and it has not been made.
+`scratchpad/dec24/yd203_check.py` is the yeast-side check in the meantime: it asserts
+`task=yeast`, `input_length=150`, that the eval sets are DREAM classes and not the 18 K562
+sets, that the validation stamp is a yeast label space, and that no prediction array is
+constant.
 
 **(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**
 Build a yeast pool without passing it and the pool claims to have been labelled by
@@ -427,6 +439,11 @@ A=scratchpad/dec23
 
 Run them in that order. `ar195_axes` and `ar195_diversity` are meaningless until `ar195_verify`
 says the cells are what the launcher claimed, and `ar195_truncation` says which ones converged.
+
+**On a yeast cell, `ar195_verify` will flag `wide` / `ctx_F` / `seq_len` — see §3.2(f).** Those
+checks are the human input standard and are deliberately false for yeast; the other three
+tools read yeast cells unchanged. Until `ar195_verify` is taught the `task` field, use
+`scratchpad/dec24/yd203_check.py` for the yeast-side assertions.
 
 ### 4.4 Done, for Track A
 
