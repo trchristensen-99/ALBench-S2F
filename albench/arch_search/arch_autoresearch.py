@@ -1261,6 +1261,11 @@ def main():
                 "real bases in total and its variable region sits at a fixed distance from "
                 "the TATA box; see albench/yeast/standard.py. Drop both flags."
             )
+        # Which condition column the single-condition eval panel scores, taken from the
+        # yeast standard rather than written as 0 twice: the message printed below and the
+        # column actually scored have to be the same thing, or the artefact lies about
+        # itself. Human: K562 is column 0 by the loader's own convention.
+        panel_col = PANEL_CONDITION_COLUMN
         tr_s, tr_y, _cm = load_corpus(args.reservoir_cache, args.D)
         # The corpus decides how many conditions there are, and the validation set follows
         # it. With no --val_cache this never reaches for the human chr19/21/X default: it
@@ -1283,7 +1288,7 @@ def main():
         if _cm["n_label_cols"] > 1:
             print(
                 f"  two-condition run: the DREAM eval panel is measured in {PANEL_CONDITION} "
-                f"only, so every test_* number scores column {PANEL_CONDITION_COLUMN}; the "
+                f"only, so every test_* number scores column {panel_col}; the "
                 f"contrast endpoint r2_diff x var(diff) is on the validation set",
                 flush=True,
             )
@@ -1305,6 +1310,9 @@ def main():
         args.seq_len = Y_LEN
         args.channels = Y_CH
     else:
+        # The 18 evaluation sets are labelled in K562 only, and the loader pins K562 to
+        # column 0, so that is the column a multi-condition human run is scored on.
+        panel_col = 0
         from scaling_hp_search import (
             load_all_test_sets,
             load_chr_test_genomic,
@@ -1786,7 +1794,9 @@ def main():
             # only, and the yeast DREAM panel is glucose only. A multi-condition model is
             # therefore scored on them through column 0 and the meta says so, which is what
             # stops a two-column run being read later as if both columns had been tested.
-            _c0 = (lambda v: v[:, 0] if np.ndim(v) > 1 else v) if n_out > 1 else (lambda v: v)
+            _c0 = (
+                (lambda v: v[:, panel_col] if np.ndim(v) > 1 else v) if n_out > 1 else (lambda v: v)
+            )
             r = pear(_c0(res["test_pred"]), te_oracle)
             vr = pear(res["val_pred"], yva)
             # The prompt tells the proposer it is scored on the mean r over conditions AND on
@@ -1839,7 +1849,7 @@ def main():
                 # Which column the K562-only evaluation sets scored, and the two numbers the
                 # proposer was told it would be judged on.
                 "n_out": n_out,
-                "test_scored_column": 0 if n_out > 1 else None,
+                "test_scored_column": panel_col if n_out > 1 else None,
                 "val_pearson_per_col": vr_cols,
                 "val_pearson_diff": vr_diff,
                 # THE endpoint for a two-condition run: r2_diff x var(diff), in the label's
