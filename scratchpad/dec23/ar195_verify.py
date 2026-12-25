@@ -169,6 +169,23 @@ for d in dirs:
             "no val_contrast_recovered on any scored model -- the contrast endpoint "
             "r2_diff x var(diff) was never computed"
         )
+    # WHICH KIND OF LABEL, and UNDER WHICH LOSS. A cell is a leaderboard: its models are
+    # ranked against each other, so two label sources or two losses inside one cell is two
+    # experiments in one table and nothing in the per-model numbers says so. The loop refuses
+    # to create that state; this is the check that it did, read from the models themselves
+    # rather than from the loop's own guard files.
+    srcs = {m.get("label_source") for m in tr if m.get("label_source")}
+    if len(srcs) > 1:
+        bad.append(f"models disagree on label_source: {sorted(srcs)}")
+    stds = {
+        bool((m.get("loss_standardization") or {}).get("applied"))
+        for m in tr
+        if m.get("loss_standardization")
+    }
+    if len(stds) > 1:
+        bad.append("models disagree on whether the loss was standardised per condition")
+    if task == "yeast" and tr and not srcs:
+        bad.append("no label_source stamped on any scored model (pre-2026-12-24 cell?)")
 
     eps = [m.get("epochs_trained") for m in tr if m.get("epochs_trained")]
     req = [m.get("epochs_requested") for m in tr if m.get("epochs_requested")]
@@ -179,9 +196,11 @@ for d in dirs:
         f"{status} {d.name:34s} task={task} {g.get('rounds')}x{g.get('per_round')} "
         f"el={g.get('elites')} "
         f"n_out={n_out} valcols={vcols} rc={h.get('AL_RC_MODE')} ctx={g.get('ctx_F')}/{g.get('ctx_S')} "
-        f"| {len(tr)}/{len(metas)} scored, cap {cap_txt}, epochs {min(eps, default='-')}-"
-        f"{max(eps, default='-')} of req {min(req, default='-')}-{max(req, default='-')}, "
-        f"{len(trunc)} truncated"
+        + (f"labels={'/'.join(sorted(srcs))} " if srcs else "")
+        + (f"std_loss={'/'.join(str(s) for s in sorted(stds))} " if stds else "")
+        + f"| {len(tr)}/{len(metas)} scored, cap {cap_txt}, epochs {min(eps, default='-')}-"
+        + f"{max(eps, default='-')} of req {min(req, default='-')}-{max(req, default='-')}, "
+        + f"{len(trunc)} truncated"
         + (f", val_r max {vp[-1]:.4f} med {vp[len(vp) // 2]:.4f}" if vp else "")
     )
     # The two numbers the proposer was told it is judged on. The DIFFERENCE is the one that
