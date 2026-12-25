@@ -51,6 +51,7 @@ from albench.yeast.standard import (
     INPUT_LEN,
     PANEL_CONDITION,
     PANEL_CONDITION_COLUMN,
+    SHIFT_MAX,
 )
 
 #: Reference architectures, by name. Each is a module exposing ``SOURCE``: Python source
@@ -469,6 +470,10 @@ def train_student(
             "precision": "fp16 autocast + GradScaler" if use_amp else "fp32",
             "grad_clip": 1.0,
             "augmentation": "reverse complement p .5 (no shift: see albench/yeast/standard.py)",
+            # The same fact as a number a readout can compare. Until 2026-12-24 the yeast
+            # ARCHITECTURE SEARCH silently trained at 10 while this path trained at 0, and
+            # nothing in either artefact let the two be put side by side and told apart.
+            "shift_max": SHIFT_MAX,
             "input_length": INPUT_LEN,
             "input_channels": channels,
             "flank_ctx": "n/a (yeast standard: the 150 bp DREAM window)",
