@@ -1137,8 +1137,9 @@ def main():
         choices=["auto", "on", "off"],
         help="balance the training loss across conditions by weighting each one by 1/var of "
         "its training column (weights rescaled to mean 1, so the loss magnitude and hence "
-        "the effective learning rate are unchanged). auto: on for a multi-condition run, off "
-        "for a single-condition one (the default, and a no-op for every existing run). "
+        "the effective learning rate are unchanged). auto: on for a multi-condition --task "
+        "yeast run, off otherwise -- including for a human multi-condition run, whose "
+        "existing numbers were produced unweighted. 'on' applies it to any task. "
         "A run's choice is stamped in each model's meta and in the out_dir, and a resumed "
         "run that disagrees with the models already there is refused.",
     )
@@ -1603,7 +1604,16 @@ def main():
     # exactly 1.0 for a single-output run, so nothing on the human path moves.
     from albench.core.label_scaling import condition_weights
 
-    cw = condition_weights(ytr, mode=args.loss_standardize, n_out=n_out)
+    # `auto` is on for a multi-condition YEAST run and off everywhere else. Not because the
+    # arithmetic is yeast-specific -- it is not -- but because the human n_out=2 cells have
+    # numbers already, produced with the unweighted loss, and changing what they optimise
+    # without measuring it there would make those numbers quietly incomparable with
+    # themselves. `--loss_standardize on` turns it on for any task, and measuring it on the
+    # human pair is the way to make it the default there too.
+    _lsmode = args.loss_standardize
+    if _lsmode == "auto" and not yeast:
+        _lsmode = "off"
+    cw = condition_weights(ytr, mode=_lsmode, n_out=n_out)
     print("  " + cw.describe(), flush=True)
     _sp = Path(args.out_dir) / "loss_standardize.json"
     if _sp.exists():
