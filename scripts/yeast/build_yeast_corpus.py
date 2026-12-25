@@ -273,7 +273,7 @@ def main() -> int:
         default=2000,
         help="extra rows cut into the validation candidate block (--what pair), so rows "
         "within one substitution of the training pool can be dropped and still leave a full "
-        "validation set. Measured need on pair_GluGly: 3 rows per 20,000.",
+        "validation set. Measured need on pair_GluGly: 4 dropped from a 22,000-row block.",
     )
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--pair-file", default=None)
