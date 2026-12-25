@@ -572,7 +572,10 @@ def main() -> None:
     )
 
     # ---- the other test views for the chosen ensembles (OOD etc.), read out not selected on
-    views = [k for k in lab.files if k.startswith("oracle_") or k == "test_oracle"]
+    # `lab` came out of lab_cache, which stores a plain dict -- not the NpzFile it was read from,
+    # so it has .keys() and no .files. Getting this wrong threw away a completed 30-minute run
+    # after every control had already printed, because the JSON is only written at the end.
+    views = [k for k in lab if k.startswith("oracle_") or k == "test_oracle"]
     res["extra_views"] = {}
     best = max(res["budget_frontier"], key=lambda r: r["val_r"]) if res["budget_frontier"] else None
     for tag, rows in (("best_budget", [best] if best else []),):
