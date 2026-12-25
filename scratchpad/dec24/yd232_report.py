@@ -64,6 +64,7 @@ def read_cell(d: Path):
                 "best_epoch": m.get("best_epoch"),
                 "epochs_run": m.get("epochs_run"),
                 "params": m.get("n_params"),
+                "n_train": m.get("n_train") or m.get("D"),
                 "contrast": c,
                 "panel": {k[5:]: v for k, v in (m.get("report") or {}).items() if k[:5] == "test_"},
             }
@@ -89,7 +90,10 @@ def main(root: Path) -> int:
         if not rows:
             continue
         arm = "standardised" if rows[0]["std_applied"] else "unweighted"
-        print(f"\n=== {d.name}  [{arm}]  {len(rows)} model(s)")
+        # Keyed by training-set size as well as arm: one out_root can hold the 30k and the
+        # 100k pair, and keying on the arm alone would quietly average two experiments.
+        size = rows[0]["n_train"]
+        print(f"\n=== {d.name}  [{arm}, D={size:,}]  {len(rows)} model(s)")
         r0 = rows[0]
         print(
             f"    label_source={r0['label_source']}  corpus={r0['corpus']}  "
@@ -111,7 +115,7 @@ def main(root: Path) -> int:
                     else ""
                 )
             )
-        summary[arm] = {
+        summary[(size, arm)] = {
             "n": len(rows),
             "val_r": agg([r["val_r"] for r in rows]),
             "col0": agg([(r["per_col"] or [None])[0] for r in rows]),
@@ -125,9 +129,15 @@ def main(root: Path) -> int:
                 k: agg([r["panel"].get(k) for r in rows]) for k in sorted(rows[0]["panel"] or {})
             },
         }
-    if len(summary) == 2:
-        a, b = "unweighted", "standardised"
-        print(f"\n=== A/B, mean +- sd over seeds ({summary[a]['n']} vs {summary[b]['n']})")
+    for size in sorted({s for s, _ in summary}):
+        a, b = (size, "unweighted"), (size, "standardised")
+        if a not in summary or b not in summary:
+            print(f"\n(D={size:,}: only one arm present; the A/B table needs both)")
+            continue
+        print(
+            f"\n=== A/B at D={size:,}, mean +- sd over seeds "
+            f"({summary[a]['n']} vs {summary[b]['n']})"
+        )
         print(f"{'endpoint':>16s} {'unweighted':>20s} {'standardised':>20s} {'delta':>10s}")
         for k in ("val_r", "col0", "col1", "r_diff", "recovered", "r2_explained", "slope"):
             ma, sa = summary[a][k]
@@ -139,8 +149,6 @@ def main(root: Path) -> int:
             ma = summary[a]["panel"][k][0]
             mb = summary[b]["panel"].get(k, (float("nan"), 0))[0]
             print(f"{k:>20s} {ma:>12.4f} {mb:>14.4f} {mb - ma:>+10.4f}")
-    else:
-        print(f"\n(only {len(summary)} arm(s) present; the A/B table needs both)")
     print(f"\nyd232 report fail={fail}")
     return fail
 
