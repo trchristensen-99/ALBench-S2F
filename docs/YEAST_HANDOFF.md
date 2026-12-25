@@ -575,6 +575,16 @@ change that alters the loss either, so it was left alone again. It means a wave 
 finds models that are good at *levels* and reports how good they happen to be at the
 *difference*. Decide this before the first real wave; §4.1 step 0.
 
+**There is now a measurement to decide it on, and the two axes genuinely disagree.** Over the
+12 designs of the §3.4 cell, mean val r spans 0.6197–0.8403 while recovered contrast spans
+0.0056–1.0678 — a **190x** range against a 36% one. And two designs sit *8th and 9th of 12 on
+val r but 12th and 11th on the contrast*, with difference heads that are anti-correlated
+(slope −0.206) or numerically meaningless (slope −74,843) while both level heads score
+normally. Ranking on the mean column r keeps those two and calls them ordinary. That is no
+longer an argument from first principles; it is a table (§3.4). The honest caveat: every
+model in that cell was truncated by the time cap, it is one seed at D=30k, and §1.2 says a
+difference is not a difference until it is read against a replicate floor.
+
 What the loss work says about that decision, for whoever takes it: per-condition
 standardisation is **not** a partial substitute for ranking on the contrast. Balancing two
 nearly equal-variance levels moved the recovered contrast by less than one seed's worth of
@@ -811,6 +821,31 @@ That is the measurement §3.2(h) should be decided on, and it did not exist befo
 3.1M parameters and 42 epochs under a 15-minute MIG cap, which is consistent with §1.4:
 lighter students are not a compromise here. Read none of these as results — one seed, one
 cap, D=30k — but the *ordering* and the *spread* are the point.
+
+**The finished wave (12 designs, 3.8 h) says something stronger, and it is the argument for
+§3.2(h).** Over all twelve, mean val r spans 0.6197–0.8403 while recovered contrast spans
+**0.0056–1.0678, a 190x range**. More to the point, the two axes *disagree about which
+designs are worthless*:
+
+| design | val r (mean) | rank of 12 | recovered contrast | rank of 12 | slope |
+|---|---|---|---|---|---|
+| `r03_arch_09` Dense-Residual, cross-condition | 0.7483 | 8th | **0.0056** | **12th** | −0.206 |
+| `r02_arch_07` conv attention, learnable … | 0.7295 | 9th | **0.0121** | **11th** | **−74,843** |
+| `r03_arch_10` multi-kernel inception, condition-aware | 0.8376 | 2nd | 1.0392 | 2nd | 0.962 |
+
+Those first two are **mid-pack on the axis the loop currently selects on and dead last on the
+one the library is bought for**, and the calibration slope says why: a difference output that
+is anti-correlated (−0.206) or numerically meaningless (−74,843) while both *level* heads
+score respectably. `r2_explained` goes negative for both (−0.1913, −0.0001) where
+`r2_from_corr` stays near zero — which is exactly the pair of numbers §2.2's yl151 failure
+calls for, firing on two of twelve real designs rather than on a contrived case. A search
+ranked on mean column r would carry both forward as ordinary; ranked on the contrast it
+discards them and keeps `r03_arch_10`, which independently rediscovers `r01_arch_04`'s
+condition-specific-head idea.
+
+All twelve were **truncated by the 15-minute MIG cap** (1–52 epochs of a requested 85–100),
+so this is a cap-limited wave and §3.2(b) — re-measure the time budget on yeast — is the
+thing to do before reading more into it than the ordering.
 
 **Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
 `scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
