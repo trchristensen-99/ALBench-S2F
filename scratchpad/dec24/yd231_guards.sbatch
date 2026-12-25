@@ -51,10 +51,21 @@ echo
 echo "############ C. the DEFAULT corpus is resolved with no --reservoir_cache ############"
 # It cannot get as far as training without an LLM, so what is checked is the line the loop
 # prints before it proposes anything: which corpus, which labels, which validation set.
+# The loop exits non-zero once it reaches the proposer without an LLM, and under
+# `set -o pipefail` that status is the PIPELINE's however well grep did -- which is how the
+# first run of this job reported "printed none of the provenance lines" directly underneath
+# the four lines it had printed. Capture first, grep the file.
 .venv/bin/python -m albench.arch_search.arch_autoresearch --task yeast \
-  --D 30000 --out_dir /tmp/$USER/yd231_f --rounds 1 --per_round 1 --no_test_sets 2>&1 \
-  | grep -E "reservoir_cache not given|task=yeast corpus=|loss standardisation|two-condition run" \
-  || { echo "FAIL: the loop printed none of the provenance lines"; fail=1; }
+  --D 30000 --out_dir /tmp/$USER/yd231_f --rounds 1 --per_round 1 --no_test_sets \
+  > /tmp/$USER/yd231_f.log 2>&1
+for pat in "reservoir_cache not given" "labels=deboer_measured (measured)" \
+           "loss standardisation: per-condition weights" "two-condition run"; do
+  if grep -qF "$pat" /tmp/$USER/yd231_f.log; then
+    echo "  ok   printed: $(grep -m1 -F "$pat" /tmp/$USER/yd231_f.log | sed 's/^ *//')"
+  else
+    echo "  FAIL not printed: $pat"; fail=1
+  fi
+done
 echo "  (the loop then needs an LLM to propose; only its data path is checked here)"
 cat /tmp/$USER/yd231_f/label_source.json 2>/dev/null || { echo "FAIL: no label_source.json"; fail=1; }
 cat /tmp/$USER/yd231_f/loss_standardize.json 2>/dev/null || { echo "FAIL: no loss_standardize.json"; fail=1; }
