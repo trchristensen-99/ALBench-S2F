@@ -5,8 +5,9 @@ behalf, with **no access to the originating conversation or to the author's note
 needed to understand what we learned, what to run, what to verify, and what is *not* built yet is
 below.
 
-Snapshot: **2026-12-24** (third revision, after the yeast path was built, run, and pointed at the
-two-condition target). Job IDs and queue states go stale within hours — every piece of live
+Snapshot: **2026-12-24** (fourth revision, after the yeast path was built, run, pointed at the
+two-condition target, and then pointed at the *measured* labels with a loss that does not
+favour either condition). Job IDs and queue states go stale within hours — every piece of live
 state in this document is a command you re-run, never a number you read off the page.
 
 Repo: `https://github.com/trchristensen-99/ALBench-S2F`
@@ -25,18 +26,38 @@ python scripts/yeast/bench33_yeast.py --D 600000 --arch dream_rnn --cfg e150 --s
 
 # the architecture search on the same corpus (--task yeast is NOT optional)
 python -m albench.arch_search.arch_autoresearch --task yeast \
-  --reservoir_cache outputs/yeast_corpus/pair_GluGly_d600000.npz \
   --D 600000 --out_dir <out> --rounds 12 --per_round 4 \
   --max_params 4000000 --elites 0 --requeue --resume
 ```
 
 **The default is the two-condition corpus, and that is the whole point.** The library is
 bought for the *difference* between two growth conditions, so a student that predicts one
-condition cannot be selected on the objective at all. `--n_out` and `--val_cache` are not in
-the command above because the **pool decides**: the loop reads the corpus's label-column
-count and takes the matching yeast validation set (`val_glugly20k.npz` for two columns,
+condition cannot be selected on the objective at all. `--reservoir_cache`, `--n_out` and
+`--val_cache` are not in the command above because the **pool decides**: with no corpus the
+loop takes the measured glucose/glycerol corpus at `--D`, reads its label-column count, and
+takes the matching yeast validation set (`val_glugly20k.npz` for two columns,
 `val_dream20k.npz` for one). Pass a mismatched pair and it is refused by name, in both
 directions, before a GPU is touched.
+
+**The architecture search trains on REAL EXPERIMENTAL LABELS, not on oracle predictions,**
+and that is a decision rather than a default that happened. A model shape found against
+measured de Boer expression transfers to the oracle-labelled landscape with small but
+tolerable variance, and waiting on oracle labelling before searching is not worth the delay.
+It also removes a blocker outright: the ye43 oracle predicts **one** condition
+([§3.2c](#32-what-is-still-missing--state-this-plainly-do-not-design-around-it-silently)), so
+a generated reservoir cannot be labelled in two and an oracle-labelled search cannot be run
+on the contrast objective at all — while the measured pair can, today. So `--task yeast`
+defaults to `--label_source measured`.
+
+**The in-silico experiments still use oracle labels**, because a generated sequence has no
+measurement. A search result and an in-silico result are therefore *not* a like-for-like
+comparison, and must not be reported as one. Every artefact carries `label_source`
+(`measured`, `oracle`, or `mixed(train=…,val=…)` for a deliberate mix) so which kind of label
+produced a number is answerable from the file. Oracle-labelled searches remain supported —
+`--label_source oracle` — and a run that mixes the two without saying so is refused: the
+corpus must match what the run asked for, the validation set must come from the same source
+unless `--mixed_label_sources` is passed, and a second run cannot add models of the other
+source to an `--out_dir` that already holds some.
 
 The single-condition DREAM corpora (`random_d*.npz`) are still here and still supported —
 they are the right thing for pretraining and for comparing with the published challenge —
@@ -426,6 +447,8 @@ produced, so none of this rests on "the code is there".
 | **yeast corpus / validation / eval-panel loaders**, with label-stamp guards | `albench/yeast/data.py` | refuses a human pool, the superseded yeast oracle, anything unstamped, and a validation set whose **column count** disagrees with the corpus — **no `HP_ALLOW_UNSTAMPED` needed** |
 | **yeast student harness**, single- and two-condition | `albench/yeast/harness.py`, CLI `scripts/yeast/bench33_yeast.py` | writes the same `labels.npz` / `r*_menu_*.npz` / `_meta.json` layout the human harness does; per-condition r, the contrast endpoint and the panel column are all in the meta |
 | **the contrast endpoint** `r2_diff x var(diff)` | `albench/core/contrast.py` | absolute recovered variance, not a ratio; computed by both harnesses and by the architecture loop |
+| **the label-source vocabulary** (`measured` / `oracle` / `mixed(...)`) | `albench/yeast/standard.py` (`label_source`), enforced in `albench/yeast/data.py` | every stamp is classified, an unclassified one **raises** rather than defaulting; the search defaults to `measured`, mixing is refused unless asked for and is then stamped so it cannot pass as pure |
+| **per-condition loss standardisation** | `albench/core/label_scaling.py` | weights each condition by 1/var of its training column, rescaled to **mean 1** so the loss magnitude — and the effective learning rate — is unchanged. Exactly 1.0 for a single-condition run. Measured A/B in [§3.5](#35-what-standardising-the-loss-per-condition-actually-changed) |
 | **`--task yeast`** on the architecture loop | `albench/arch_search/arch_autoresearch.py` | routes training, validation and the eval panel through `albench/yeast`; takes `--n_out` and the validation set **from the pool**; refuses the human input standard, a human pool, and a column-count mismatch by name |
 | **yeast assets declared** | `albench/core/paths.py` | 9 of them; `albench doctor` now says something true about yeast |
 | **nested yeast corpora**, measured labels, CPU-only build | `scripts/yeast/build_yeast_corpus.py`, `outputs/yeast_corpus/` | `pair_GluGly` 30k→600k (**the default**, two columns, `deboer_measured`) and `random` 30k→1M (one column, `dream_measured`); nestedness asserted at build time |
@@ -468,6 +491,8 @@ read.
 
 **(c) Only 5 of the 9 reservoir strategies run under `--task yeast`, there is no yeast
 `genomic` reservoir, and none of them can be labelled in TWO conditions.**
+*(This is the blocker the architecture search now routes around by training on the measured
+de Boer pair — see the start-here block and §4.1. It is still a blocker for Track B.)*
 A generated sequence has no de Boer measurement, and the only competent yeast oracle (ye43
 DREAM-RNN) predicts one condition. So every generated reservoir is single-condition, and a
 reservoir × acquisition comparison **on the contrast objective** cannot be run at all today —
@@ -508,25 +533,59 @@ computed one. The artefact *layout* was always shared — a yeast meta carries `
 `n_params`, `best_epoch`, `report`, `history`, `cap_hit`, plus `task` and `input_length` — so
 `ar195_truncation`, `ar195_axes` and `ar195_diversity` already read yeast cells.
 
-**(g) The loss is not standardised per condition, and §2.2 says it should be.**
-`var(glucose) ≈ 17.2`, `var(glycerol) ≈ 18.1`, `var(diff) ≈ 7.77`. An MSE averaged over
-outputs is dominated by the largest-spread output, and in `outputs/yl151` that was enough to
-leave a difference head at its initialisation — positive `r_diff`, **negative** variance
-explained. The two columns here have nearly equal variance, so the imbalance is milder than
-the level-vs-difference case that produced yl151, and nothing has yet measured whether
-standardising moves the contrast on this pair. **The instrument to measure it with now
-exists**: `val_contrast` carries both `r2_from_corr` and `r2_explained` plus the calibration
-`slope`, and a head that ranks right and scales wrong shows up as a slope away from 1. Do
-this before a real two-condition wave, not after.
+~~**(g) The loss is not standardised per condition, and §2.2 says it should be.**~~
+**Implemented and measured 2026-12-24. The measurement is
+[§3.5](#35-what-standardising-the-loss-per-condition-actually-changed), and it is mostly a
+negative result — which is the useful kind here, because the alternative was assuming it
+helped.** `albench/core/label_scaling.py` weights each condition by 1/var of its own training
+column, with the weights rescaled to **mean 1** so the loss magnitude — and therefore the
+effective learning rate — is unchanged and an A/B of the two is not a learning-rate change in
+disguise. It is on by default for a two-condition run (`--loss_standardize auto`,
+`--standardize-loss` in `bench33_yeast.py`), exactly 1.0 for a single-condition one so no
+human number can move, and stamped into every model's meta as `loss_standardization`.
 
-**(h) Selection is still on the mean per-condition r, not on the contrast.**
+Read the variances before expecting much of it, because they are the whole story. Measured on
+the corpora the students actually train on, not quoted from a characterisation script:
+
+| corpus | n | var(glucose) | var(glycerol) | var(diff) | r(cols) | weights |
+|---|---|---|---|---|---|---|
+| `pair_GluGly_d30000` | 30,000 | 17.328 | 18.162 | 7.878 | 0.778 | 1.0235 / 0.9765 |
+| `pair_GluGly_d100000` | 100,000 | 17.250 | 18.149 | 7.798 | 0.780 | 1.0254 / 0.9746 |
+| `pair_GluGly_d600000` | 600,000 | 17.155 | 18.125 | 7.766 | 0.780 | 1.0275 / 0.9725 |
+| `val_glugly20k` | 20,000 | 17.151 | 18.093 | 7.541 | 0.786 | — |
+
+A 2.5% reweighting — it moves each column's share of the loss from 48.8/51.2 to 50.1/49.9.
+The `yl151` failure that motivates standardising had a *level* head and a *difference* head
+whose variances differed about twofold; glucose against glycerol differ by 5%. The A/B in
+§3.5 is what that buys: **level accuracy unchanged** (+0.0050 at D=30k against a seed sd of
+0.0101; −0.0004 at D=100k), **the contrast up at both sizes but by less than the unweighted
+arm's own seed spread** (+0.2365 against sd 0.2552; +0.0115 against sd 0.0136), and the
+seed-to-seed spread of the contrast 2.8–3.9× smaller, which is suggestive and not
+established on three seeds. The change is worth keeping because it makes the loss invariant
+to the per-condition scale **for the next pair, and for any level/difference
+parameterisation**, not because it rescues this one.
+
+**(h) Selection is still on the mean per-condition r, not on the contrast. STILL OPEN, and
+still a deliberate hold.**
 The architecture loop picks the best epoch and ranks designs on validation Pearson averaged
 over the conditions; `val_contrast_recovered` is computed, printed and stamped, but it does
-not drive selection. That is a deliberate hold rather than an oversight — changing the
-objective a search optimises is not a thing to do in the same change that makes the objective
-measurable — but it means a wave run today finds models that are good at *levels* and reports
-how good they happen to be at the *difference*. Decide this before the first real wave;
-§4.1 step 0.
+not drive selection. Changing the objective a search optimises is not a thing to do in the
+same change that makes the objective measurable — and, as of 2026-12-24, not in the same
+change that alters the loss either, so it was left alone again. It means a wave run today
+finds models that are good at *levels* and reports how good they happen to be at the
+*difference*. Decide this before the first real wave; §4.1 step 0.
+
+What the loss work says about that decision, for whoever takes it: per-condition
+standardisation is **not** a partial substitute for ranking on the contrast. Balancing two
+nearly equal-variance levels moved the recovered contrast by less than one seed's worth of
+spread at both sizes measured (§3.5), so if the deliverable is the difference, **the
+objective is the lever and the loss is not**. One line in `arch_autoresearch.py` — the `vr`
+that goes into `history` and the leaderboard — is still where it is decided.
+
+And §3.5 gives the number that decision needs: the recovered contrast ranges 0.4470–0.6835
+at D=30k and 1.2627–1.2742 at D=100k across arms, while a single *architecture* difference
+in §3.4 moved it from 0.0669 to 0.1979 at D=30k on two epochs. The spread the architecture
+axis opens is where selecting on the contrast could pay; the loss axis is spent.
 
 ### 3.3 What was actually run on the SINGLE-condition corpus, and what it produced
 
@@ -731,6 +790,28 @@ Three things in that line, again none of them a result:
 `cap_hit` is true for this model (13 of 100 requested epochs), which is §1.5 working and a
 reminder that the per-model budget is still human-measured (§3.2b).
 
+**And then the first five designs said something the single-condition path could not have.**
+
+| design | params | val r (mean) | recovered contrast | slope |
+|---|---|---|---|---|
+| `r00_arch_00` dilated tower, shared trunk | 24.9M | 0.8017 | 0.1979 | 1.055 |
+| `r00_arch_01` conv stem + Transformer | 11.1M | 0.8139 | 0.1966 | 1.028 |
+| `r00_arch_02` multi-scale feature pyramid | 52.1M | 0.8058 | **0.1578** | 0.951 |
+| `r00_arch_03` SE convs, cross-condition | 32.8M | 0.8237 | 0.2251 | 0.958 |
+| `r01_arch_04` DenseNet reuse, condition-specific heads | **3.1M** | **0.8403** | **1.0678** | 0.984 |
+
+**The contrast separates these designs roughly a hundred times harder than the mean column r
+does.** Mean val r spans 0.8017–0.8403, a 4.8% relative range. Recovered contrast spans
+0.158–1.068 — a **6.8x** range, and `r01_arch_04` alone is 5.4x the design just before it
+while being *eight times smaller*. A search ranked on the mean column r is reading a
+near-flat axis; the quantity the library is bought for is the one with the dynamic range.
+That is the measurement §3.2(h) should be decided on, and it did not exist before today.
+
+`r01_arch_04` also reaches **1.07 of the 1.433 reference recoverable contrast** (§2.2) at
+3.1M parameters and 42 epochs under a 15-minute MIG cap, which is consistent with §1.4:
+lighter students are not a compromise here. Read none of these as results — one seed, one
+cap, D=30k — but the *ordering* and the *spread* are the point.
+
 **Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
 `scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
 `n_out` to equal the validation column count in `labels.npz`, recomputes `r2_diff x var(diff)`
@@ -775,6 +856,89 @@ registered months ago: 4,199,553 / 4,620,289 / 1,322,465), and `train_student` p
 model with a two-row forward pass before the optimiser exists. `dream_attn` also had its
 positional embedding fixed at the human 240, so it could not run on yeast at all.
 
+**One thing about every number in this section**, including the `val 0.8017 / 0.7759 /
+0.8274`, `recovered 0.1979`, `slope 1.055` line that the next section's A/B is often compared
+against: they were produced with the **unweighted** loss, which was the only one that existed
+on 2026-12-24 morning. They carry no `loss_standardization` field, which is how the loop
+recognises such a cell and refuses to resume it with the new loss. §3.5 is the controlled
+comparison; this section is the end-to-end check that the two-condition path works, and its
+single LLM-proposed design at a 15-minute cap is not a baseline for anything.
+
+### 3.5 What standardising the loss per condition actually changed
+
+§3.2(g) asked for the loss to be standardised per condition and said nobody had measured
+whether it moves the contrast on *this* pair. This is that measurement.
+
+**The design.** `scratchpad/dec24/yd232_std_ab.sbatch`, submitted four times: `{auto, off}` ×
+`{D=30000, D=100000}`, three seeds each, 2026-12-24, one MIG slice per arm. The instrument is
+`bench33_yeast.py` and **not** the architecture loop, deliberately: the loop's designs are
+LLM-proposed and differ between runs, so "with" and "without" would not be the same model.
+Here the architecture (`dream_rnn`, 4,199,810 parameters at two outputs), the corpus, the
+recipe (`e60`) and the three seeds are identical across arms and **one bit** differs. Read
+back by `scratchpad/dec24/yd232_report.py`, which recomputes `r²_diff × var(diff)` from each
+model's saved prediction arrays and fails if the meta disagrees with the recomputation
+(`fail=0` on all twelve), and which takes `n_out`, the validation column count, the label
+source and the loss weights from the artefacts rather than from the launcher.
+
+Every model: `label_source=measured`, `n_out=2`, `val_cols=2`, `var(diff)=7.5406` on the
+validation set. Best epoch was 57–60 of 60 everywhere, so **`e60` is budget-limited, not
+converged** — both arms equally, which is what the comparison requires.
+
+**D = 30,000** (mean ± sd over 3 seeds):
+
+| endpoint | unweighted | standardised | Δ |
+|---|---|---|---|
+| val r (mean of conditions) | 0.8026 ± 0.0101 | 0.8077 ± 0.0018 | +0.0050 |
+| r, glucose | 0.7790 ± 0.0103 | 0.7840 ± 0.0017 | +0.0050 |
+| r, glycerol | 0.8263 ± 0.0099 | 0.8313 ± 0.0020 | +0.0050 |
+| r_diff | 0.2373 ± 0.0669 | 0.3006 ± 0.0202 | +0.0634 |
+| **recovered contrast** `r²_diff × var(diff)` | **0.4470 ± 0.2552** | **0.6835 ± 0.0919** | **+0.2365** |
+| r²_explained (ranking *and* scale) | 0.0579 ± 0.0345 | 0.0892 ± 0.0127 | +0.0314 |
+| calibration slope | 1.1894 ± 0.1048 | 1.1348 ± 0.0485 | −0.0546 |
+
+**D = 100,000** (mean ± sd over 3 seeds):
+
+| endpoint | unweighted | standardised | Δ |
+|---|---|---|---|
+| val r (mean of conditions) | 0.8714 ± 0.0012 | 0.8710 ± 0.0021 | −0.0004 |
+| r, glucose | 0.8419 ± 0.0012 | 0.8412 ± 0.0021 | −0.0006 |
+| r, glycerol | 0.9009 ± 0.0014 | 0.9007 ± 0.0021 | −0.0002 |
+| r_diff | 0.4092 ± 0.0022 | 0.4111 ± 0.0006 | +0.0019 |
+| **recovered contrast** | **1.2627 ± 0.0136** | **1.2742 ± 0.0035** | **+0.0115** |
+| r²_explained | 0.1673 ± 0.0018 | 0.1688 ± 0.0005 | +0.0015 |
+| calibration slope | 0.9741 ± 0.0062 | 0.9713 ± 0.0111 | −0.0028 |
+
+**What it says, in three readings, none of them "it helped".**
+
+1. **It does not change how well the levels are predicted.** +0.0050 at 30k is half the
+   unweighted arm's own seed sd (0.0101); −0.0004 at 100k is nothing. That is the expected
+   result and it is the *reassuring* one: the weights are 1.0254 / 0.9746, which moves each
+   column's share of the loss from 48.8 / 51.2 to 50.1 / 49.9. A 1.2-point rebalance cannot
+   buy level accuracy and did not.
+2. **The contrast moves in the right direction at both sizes, and at neither size by more
+   than the unweighted arm's own spread.** +0.2365 at 30k against a control sd of 0.2552;
+   +0.0115 at 100k, which is 0.9% of the level, against a control sd of 0.0136. On the means
+   alone, three seeds cannot separate this from noise, and it would be dishonest to report
+   it as a gain.
+3. **The thing that does move, consistently, is the seed-to-seed SPREAD of the contrast**:
+   sd 0.2552 → 0.0919 at 30k (2.8×) and 0.0136 → 0.0035 at 100k (3.9×). The 30k control's
+   spread is one bad seed — `r_diff` 0.1854 and 0.2137 against 0.3127 — i.e. a seed whose
+   difference head came out much worse, which is a mild version of exactly the yl151 failure
+   mode. **Treat this as suggestive, not established:** with three seeds an sd ratio of
+   2.8 is a variance ratio of 7.8 on 2 and 2 degrees of freedom, well short of significant,
+   and at 100k the spread of the *levels* went the other way (0.0012 → 0.0021).
+
+**The decision this supports.** Keep it on by default, because it is free, because it makes
+the loss invariant to the per-condition scale for the next pair and for any
+level/difference parameterisation (where the imbalance is ~2× rather than 5%), and because
+nothing got worse. **Do not bill it as a contrast improvement**, and do not expect it to
+substitute for selecting on the contrast (§3.2h) — the whole effect here is smaller than one
+seed.
+
+Eval-panel deltas are in the same place: everything within ±0.04, the largest being
+`low_expression` (+0.0399 at 100k, +0.0032 at 30k) and `motif_tiling` (+0.0137 / +0.0085),
+on classes whose seed noise this design does not measure. Nothing there is a result either.
+
 ---
 
 ## 4. Track A — yeast architecture search
@@ -786,9 +950,18 @@ Steps 1-3 of the original list are **done** (§3.1), so the order of work is now
 0. **Decide what the search selects on**, before you spend a GPU-month optimising the other
    thing. The loop currently ranks designs on the mean per-condition validation r and
    *reports* the contrast (§3.2h); if the deliverable is the contrast, that is the number to
-   rank on, and it is one line in `arch_autoresearch.py`. While you are there, §3.2(g): the
-   loss is not standardised per condition, and `val_contrast`'s `slope` and `r2_explained`
-   now make it cheap to find out whether that costs anything on this pair.
+   rank on, and it is one line in `arch_autoresearch.py`. This is the **only** one of the two
+   §3.2 loss/objective items still open: the loss *is* now standardised per condition, and
+   §3.5 measures what that did: **nothing to the levels and less than one seed's spread to
+   the contrast**, for a reason the variances make obvious (the two columns differ by 5%).
+   Do not read the loss change as having moved the objective — it did not, and it is not a
+   substitute for moving it.
+
+   The label question underneath it is **settled**: the search trains on the measured de Boer
+   values, not on oracle predictions. See the start-here block for why, and note the
+   consequence — a search result and an in-silico (oracle-labelled) result are not a
+   like-for-like comparison and must not be put in one table without saying so. The
+   `label_source` field on every artefact is how a reader tells them apart.
 1. **Measure the yeast noise floor first.** Replicate cells of one configuration — same shape,
    same corpus, different seed. §1.2 says you need them as the denominator anyway, and §5.3's
    human numbers do not transfer. Without them no yeast difference can be called.
@@ -815,18 +988,20 @@ slice) to produce §3.3, with the sizes a real wave wants:
 ```bash
 .venv/bin/python -m albench.arch_search.arch_autoresearch \
   --task yeast \                                      # NOT optional: the default is human K562
-  --reservoir_cache outputs/yeast_corpus/pair_GluGly_d600000.npz \   # 2 columns -> 2 outputs
-  --D 600000 --out_dir <out> \
+  --D 600000 --out_dir <out> \                        # no --reservoir_cache: see below
   --rounds 12 --per_round 4 \
   --max_params 4000000 \                              # lighter students are the priority (§1.4)
   --elites 0 \                                        # loop shape is a spent axis (§1.1)
   --requeue --resume                                   # survive slow_nice preemption
 ```
 
-For a single-condition arm — pretraining, or a comparison with the published DREAM challenge
-— swap the corpus for `outputs/yeast_corpus/random_d600000.npz`. Nothing else changes.
+With no `--reservoir_cache` the loop takes `pair_GluGly_d{D}.npz` from the `yeast_corpus`
+asset — measured, two conditions — and prints the path it took. Pass one explicitly for any
+other corpus. For a single-condition arm — pretraining, or a comparison with the published
+DREAM challenge — point it at `outputs/yeast_corpus/random_d600000.npz`; nothing else
+changes.
 
-Four things the yeast path does that are worth knowing before you hit them:
+Six things the yeast path does that are worth knowing before you hit them:
 
 - **The pool decides the shape, and everything else follows it.** `--n_out` defaults to the
   corpus's label-column count, and with no `--val_cache` the loop takes the yeast validation
@@ -841,10 +1016,26 @@ Four things the yeast path does that are worth knowing before you hit them:
 - It **checks the label stamp** itself. A yeast corpus carries `deboer_measured`,
   `dream_measured` or `yeast_dream_rnn_ye43_10fold`; a human `oracle_v3` pool is refused by
   name. You do **not** need `HP_ALLOW_UNSTAMPED` — the human guard is not on this path at all.
-- `task`, `input_length`, `n_out`, `test_scored_column` and `val_contrast_recovered` are
-  **stamped into every model's meta**, so which organism, how many conditions, which column
-  the panel scored and how much contrast was recovered are all answerable from the artefact
-  rather than from the launcher.
+- It **trains on measured labels unless told otherwise**, and will not mix the two kinds by
+  accident. `--label_source` is `measured` by default and `oracle` for an oracle-labelled
+  pool; the corpus must carry what the run asked for, the validation set must come from the
+  same source, and a second run cannot add models of the other source to an `--out_dir` that
+  already holds some (`label_source.json` records it). An oracle-labelled *generated* pool
+  has no oracle-labelled validation set — the only yeast validation sets are measured — so
+  that combination is a real case and is allowed with `--mixed_label_sources`, which stamps
+  every artefact `label_source='mixed(train=oracle,val=measured)'`, a value no filter for
+  `measured` or `oracle` will match.
+- It **balances the loss across conditions** by default (`--loss_standardize auto`), weighting
+  each condition by 1/var of its training column with the weights rescaled to mean 1, and
+  refuses to add models to an `--out_dir` that was started the other way
+  (`loss_standardize.json`). Best-epoch selection uses the same weighting as the loss, so
+  `val_mse` in a weighted run is the weighted one and the meta says `val_mse_is_weighted`.
+  §3.5 is what it changed.
+- `task`, `input_length`, `n_out`, `test_scored_column`, `val_contrast_recovered`,
+  `label_source` and `loss_standardization` are **stamped into every model's meta**, so which
+  organism, how many conditions, which column the panel scored, how much contrast was
+  recovered, which kind of label produced it and under which loss are all answerable from the
+  artefact rather than from the launcher.
 
 A two-condition run scores **the mean r over conditions, the r of their difference, and the
 absolute recovered contrast `r2_diff x var(diff)`**, and the proposer is told so. The
@@ -892,6 +1083,13 @@ given; it defaults to `pair_GluGly`. `--val` defaults to the validation asset ma
 corpus's column count, and a mismatched one passed explicitly is refused. It writes the same
 artefacts the loop does, so `ar195_*` read both, and it refuses to run if the corpus contains
 any eval-panel sequence.
+
+It takes the same two label/loss flags as the loop, spelled for this CLI:
+`--label-source {measured,oracle}`, `--allow-mixed-label-sources`, and
+`--standardize-loss {auto,on,off}`. `--standardize-loss` other than `auto` puts the run in
+its own output directory (`…_stdoff`), because two students with the same name, the same
+corpus and different losses are not a seed pair — which is how the A/B in §3.5 avoided
+overwriting half of itself.
 
 ### 4.3 Analysis, in the order it should be run
 
@@ -1065,6 +1263,17 @@ seed 300k  →  select 150k from a candidate pool by rule M  →  train student 
 
 **The control is the experiment.** Without it, "acquisition reaches 0.88" cannot be separated from
 "150k more sequences reaches 0.88", and that is the only comparison that decides anything.
+
+**Track B runs on ORACLE labels, and the architecture search does not.** A generated sequence
+has no de Boer measurement, so anything added on top of a base has to be labelled by the ye43
+oracle — which also means a Track B result in yeast is currently about the *single-condition*
+objective (§3.2c). Track A trains on the measured glucose/glycerol pair instead, for the
+reasons in the start-here block. The two are therefore **not** like-for-like and must not
+share a table without saying so; every artefact carries `label_source`, so which it was is
+answerable from the file. Within Track B, an oracle-labelled pool validated against a
+measured yeast validation set is the one legitimate mix, and it needs
+`--mixed_label_sources` / `--allow-mixed-label-sources`, which stamps it
+`mixed(train=oracle,val=measured)`.
 
 The in-repo pieces:
 
@@ -1412,6 +1621,18 @@ albench generate --strategy random --n 1000 --out /tmp/x.npz
 # --n_out nor --val_cache given, and both artefact checks
 sbatch scratchpad/dec24/yd207_two_condition.sbatch
 
+# the label-source guards: every refusal must FIRE, plus the real per-column variances.
+# CPU only -- all of them fail before a sequence is encoded, which is half the point
+sbatch scratchpad/dec24/yd231_guards.sbatch
+
+# the loss A/B of §3.5, if you want to re-measure it. One MIG slice per arm; 3 seeds of
+# dream_rnn/e60 take ~30 min at D=30000 and ~80 min at D=100000
+sbatch scratchpad/dec24/yd232_std_ab.sbatch auto 30000
+sbatch scratchpad/dec24/yd232_std_ab.sbatch off  30000
+sbatch scratchpad/dec24/yd232_std_ab.sbatch auto 100000
+sbatch scratchpad/dec24/yd232_std_ab.sbatch off  100000
+.venv/bin/python scratchpad/dec24/yd232_report.py <out_root>   # exits non-zero on a drift
+
 # rebuild the corpora and the two validation sets, and audit the split (CPU, no oracle)
 python scripts/yeast/build_yeast_corpus.py --what pair   # the default, + val_glugly20k
 python scripts/yeast/build_yeast_corpus.py --what pool   # the single-condition family
@@ -1505,16 +1726,18 @@ docs/frontier_session_brief.md     the full project brief, incl. the yeast plan 
 
 albench/yeast/                     THE YEAST PACKAGE -- start here
   standard.py                      the yeast input standard, the condition pair, the label
-                                   stamps, and which column the eval panel scores; DO NOT
-                                   EDIT in passing
+                                   stamps and what each one's SOURCE is (measured / oracle),
+                                   and which column the eval panel scores; DO NOT EDIT in
+                                   passing
   encoding.py                      vectorised 150-bp window + one-hot, oracle-identical
-  data.py                          corpus / validation / eval-panel loaders, label-stamp
-                                   guards, and the column-count agreement between corpus and
-                                   validation set
+  data.py                          corpus / validation / eval-panel loaders, label-stamp and
+                                   label-SOURCE guards, the default corpus, and the
+                                   column-count agreement between corpus and validation set
   harness.py                       train one yeast student (1 or 2 conditions), write
                                    bench33-layout artefacts
 albench/core/contrast.py           the contrast endpoint r2_diff x var(diff), shared by both
                                    harnesses and the architecture loop
+albench/core/label_scaling.py      per-condition loss weights (1/var, mean 1); §3.2(g), §3.5
 scripts/yeast/
   build_yeast_corpus.py            nested corpora + BOTH validation sets from measurements (CPU)
   build_condition_pair.py          join two GEO carbon-source files into pair_*.tsv
@@ -1528,6 +1751,9 @@ evoloop_search/                    THE SECOND LOOP (§4.5) -- our adapter, not a
 tests/test_yeast_standard.py       the encoder, asserted against data/yeast.py and the oracle
 tests/test_yeast_two_condition.py  the column-count refusals, the multi-condition r, and that
                                    the contrast endpoint is absolute rather than a ratio
+tests/test_yeast_label_source_and_loss.py  every stamp is classified measured/oracle, an
+                                   unknown one raises, a mix is stamped so it cannot pass as
+                                   pure, and the loss weights are 1.0 at one output
 
 albench/core/paths.py              asset table, now including 9 yeast assets
 albench/core/registry.py           strategy table: name -> factory, adapter, parameters
@@ -1564,6 +1790,13 @@ scratchpad/dec24/                  the Dec-24 yeast unblocking work
   yd207_two_condition.sbatch       the end-to-end TWO-condition verification (§3.4)
   yd207_check.py                   reads the condition count out of labels.npz, recomputes the
                                    contrast from the arrays, and checks the meta against it
+  yd231_guards.{py,sbatch}         fires every label-source refusal (and fails if one is
+                                   ACCEPTED), on CPU; also reads the real per-column
+                                   variances off the corpora -- the §3.2(g) table
+  yd232_std_ab.sbatch              the loss A/B: one architecture, one corpus, three seeds,
+                                   one bit changed. Submit twice, `auto` and `off`
+  yd232_report.py                  reads that A/B back out of the artefacts, recomputing the
+                                   contrast from the prediction arrays (§3.5)
   ev210_evoloop_package_check.sbatch   the evoloop scaffold from a clean checkout, on CPU (§4.5)
   ev210_cost_summary.py            what our agent-backed evoloop searches really cost (§4.5)
 scratchpad/dec23/ar195_{verify,axes,diversity,truncation}.py   the analysis tools of §1
@@ -1599,9 +1832,15 @@ The handoff has succeeded when, without asking us anything:
    selectable.~~ **Done** — §3.4. The default corpus is glucose/glycerol, a two-condition
    validation set exists (`yeast_pair_val_cache`), the two condition counts refuse each other
    by name in both directions, and `r2_diff x var(diff)` is computed and stamped by both
-   harnesses and the loop. **What is NOT done**: the search still *selects* on the mean
-   per-condition r (§3.2h), and the loss is not standardised per condition (§3.2g). Both are
-   decisions to take before the first real wave, not after it.
+   harnesses and the loop.
+4c. ~~The search trains on labels that exist for the objective, and the loss does not favour
+   one condition.~~ **Done** — the search trains on the measured de Boer pair by default
+   (start-here block, §4.1 step 0), which is what makes a two-condition search possible at
+   all while the oracle predicts one condition; the two label sources cannot be mixed without
+   saying so; and the loss is standardised per condition, with §3.5 measuring what that did.
+   **What is NOT done**: the search still *selects* on the mean per-condition r (§3.2h). That
+   is the one decision left to take before the first real wave, and §3.5 says the loss change
+   is not a substitute for it.
 5. A corpus-axis result exists for yeast, reported against a replicate floor, above a stated
    quality floor, with `cap_hit` false for the models in it. **Open.** Needs the yeast noise
    floor (§3.2d) and the re-measured time budget (§3.2b) first.
