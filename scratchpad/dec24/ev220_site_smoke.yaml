@@ -1,0 +1,53 @@
+# evoloop site file for the HUMAN K562 search on the CSHL Elzar cluster (smoke size).
+#
+# NO --constraint=h100. Measured 2026-12-24: every H100 node reports all 4 (or 8) GPUs
+# allocated, so pinning the type would park every design on QOSMaxJobsPerUserLimit while
+# V100s sit free. The budget module costs a V100 at 5x an H100 and gives the design that
+# much more clock, so taking what is free is correct rather than merely tolerable.
+#
+# slow_nice is NOT listed. It is at its 40-job cap today (the ar195 wave holds it), so a
+# design sent there would sit PD behind that wave while `default` sat empty at 0 of 8.
+name: cshl-elzar
+compute:
+  scheduler: slurm
+  allocation: per_design
+  partition: gpuq
+  qos:
+    - {name: fast, max_jobs: 4}
+    - {name: default, max_jobs: 8}
+  gpus_per_job: 1
+  gpu_type: null
+  cpus_per_job: 8
+  mem_gb: 96
+  # Fits the tightest tier (fast). Safe because train_one checkpoints every epoch and this
+  # evaluator counts its training seconds across resumes, so a design needing longer is
+  # continued in another job against the same budget.
+  time_limit: "04:00:00"
+  extra_sbatch:
+    - "--account=cshlsbs"
+    # bamgpu23 advertises four healthy H100s and fails every CUDA init.
+    - "--exclude=bamgpu23"
+  setup:
+    - "export REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F"
+    - "export PATH=$REPO/.venv/bin:$PATH"
+    - "export PYTHONPATH=$REPO:$REPO/experiments"
+    - "export ALBENCH_REPO=$REPO"
+    - "export HP_ALLOW_UNSTAMPED=1"
+    # The harness settings ar195 sets, so the two searches train identically. AL_RC_MODE's
+    # unset default is `consistency`, measured at -0.032 genomic r against `aug`; without
+    # AL_ONECYCLE_FULL the default patience breaks out mid-schedule, before a one-cycle run
+    # has annealed.
+    - "export AL_RC_MODE=aug"
+    - "export AL_ONECYCLE_FULL=1"
+    - "export EVO_POOL=/grid/koo/home/christen/nov25_extra/pools_multicell/genomic_d300000.multicell.npz"
+    - "export EVO_D=10000"
+    - "export EVO_CELL_DIR=/grid/koo/home/christen/nov25_extra/outputs/evoloop_k562/smoke"
+    - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp"
+    - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp $EVO_CELL_DIR"
+rules:
+  - "No compute on a login node: the controller itself runs as a Slurm job (evoloop controller)."
+  - "Request GPUs untyped; pin hardware with --constraint only when that type is actually free."
+  - "Never pip install from inside a job; the shared venv is installed from a login node."
+forbid:
+  qos: []
+  partition: []
