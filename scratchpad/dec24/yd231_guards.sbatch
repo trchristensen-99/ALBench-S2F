@@ -78,5 +78,26 @@ run_must_fail "arch loop: a MIXED-source run added to a measured out_dir" \
     --reservoir_cache outputs/grid_pools/yeast_raw/random__g42__27f70532c1.npz \
     --D 30000 --out_dir /tmp/$USER/yd231_f --rounds 1 --per_round 1 --no_test_sets
 
+echo
+echo "############ E. a pre-flag cell is not resumed with the new loss ############"
+# A directory from before 2026-12-24 holds models trained with the plain MSE and no
+# loss_standardization key to say so, and loss_standardize.json cannot speak for it. The
+# stand-in below is exactly that: one meta, no key.
+rm -rf /tmp/$USER/yd231_g && mkdir -p /tmp/$USER/yd231_g
+printf '%s\n' '{"model_id":"r00_arch_00","strategy":"arch_search","val_pearson":0.5}' \
+  > /tmp/$USER/yd231_g/r00_arch_00_meta.json
+run_must_fail "arch loop: resuming a pre-flag cell with the standardised loss" \
+  .venv/bin/python -m albench.arch_search.arch_autoresearch --task yeast --D 30000 \
+    --out_dir /tmp/$USER/yd231_g --rounds 1 --per_round 1 --no_test_sets
+# ... and the documented way out must actually get past it.
+.venv/bin/python -m albench.arch_search.arch_autoresearch --task yeast --D 30000 \
+  --loss_standardize off --out_dir /tmp/$USER/yd231_g --rounds 1 --per_round 1 \
+  --no_test_sets > /tmp/$USER/yd231_g.log 2>&1
+if grep -q "from before the loss was standardisable" /tmp/$USER/yd231_g.log; then
+  echo "  FAIL --loss_standardize off did not get past the pre-flag guard"; fail=1
+else
+  echo "  ok   --loss_standardize off continues the cell as it was: $(grep -m1 'loss standardisation' /tmp/$USER/yd231_g.log | sed 's/^ *//')"
+fi
+
 echo "yd231 fail=$fail"
 exit $fail
