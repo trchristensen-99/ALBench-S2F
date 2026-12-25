@@ -342,8 +342,9 @@ What is used instead, fixed once in `scripts/yeast/build_yeast_corpus.py`:
 
 **One substitution is not zero substitutions, and the tail carve does not give it to you.**
 Of the 22,000-row tail carve, **4 rows had a one-substitution neighbour in the remaining
-991,117** (an earlier carve with no margin had 3 in 20,000). That is not a random-sequence coincidence — an 80-mer has 4^80 neighbours, so
-chance collisions at this scale are nil — it is real near-duplication in the de Boer library,
+991,117** (an earlier carve with no margin had 3 in 20,000). That is not a random-sequence
+coincidence — an 80-mer has 4^80 neighbours, so chance collisions at this scale are nil — it
+is real near-duplication in the de Boer library,
 the same oligo with a synthesis or sequencing difference. They are dropped from the
 **validation** side (the tail is cut 2,000 rows wider than it needs to be for exactly this),
 never from the pool, so the corpora stay byte-identical prefixes of the same shuffled order
