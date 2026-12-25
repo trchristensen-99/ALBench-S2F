@@ -731,7 +731,35 @@ reminder that the per-model budget is still human-measured (§3.2b).
 **Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
 `scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
 `n_out` to equal the validation column count in `labels.npz`, recomputes `r2_diff x var(diff)`
-from the prediction arrays and checks the meta's stored figure against the recomputation.
+from the prediction arrays and checks the meta's stored figure against the recomputation:
+
+```
+cell_yeast_glugly: labels.npz val_labels (20000, 2) -> 2 condition column(s)
+  r00_arch_00: n_out=2 L=150 params=24,887,042  val_r/col=0.7759,0.8274
+               r_diff 0.1620 recovered 0.1979 (= r2 0.0263 x var 7.5406)
+               r2_explained 0.0262 slope 1.055
+      in_distribution      random=0.8695
+      extrapolation        native_genomic=0.4355
+      motif_rearrangement  motif_tiling=0.8869  motif_perturbation=0.8969
+      activity_extremes    high_expression=0.2940  low_expression=-0.2487
+      hard                 challenging=0.3693
+      variant_effect       snv=0.7478
+```
+
+and `ar195_verify`, which used to fail every yeast cell on three checks that are correct for
+it, now reads the standard off the cell's `task`:
+
+```
+ok   cell_yeast_glugly  task=yeast 3x4 el=0 n_out=2 valcols=2 rc=aug ctx=0/10
+     | 1/1 scored, cap 15m, epochs 14-14 of req 100-100, 1 truncated, val_r max 0.8017
+     per-condition val r: glucose med 0.7759, glycerol med 0.8274, DIFFERENCE med 0.1620
+     contrast recovered (r2_diff x var_diff): med 0.1979 max 0.1979 over 1 models
+1 cells, 0 with a configuration mismatch
+```
+
+The same check on the two-condition student and on the single-condition control passes
+(`n_out=2 / valcols=2` and `n_out=1 / valcols=1` respectively), which is the pair of states
+that must both be reachable and must never be mixed.
 
 **One thing the verification found and fixed.** The three reference architectures
 (`dream_rnn`, `dream_attn`, `legnet`) are shared with the human path and had
