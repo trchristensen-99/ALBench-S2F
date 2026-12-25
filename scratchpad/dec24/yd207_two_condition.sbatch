@@ -124,7 +124,13 @@ echo "############ 5. READ IT BACK OUT OF THE ARTEFACTS ############"
 .venv/bin/python scratchpad/dec24/yd207_check.py "$OUT/bench_single" --n_out 1 || fail=1
 .venv/bin/python scratchpad/dec24/yd207_check.py "$OUT/cell_yeast_glugly" --n_out 2 || fail=1
 .venv/bin/python scratchpad/dec23/ar195_verify.py "$OUT/cell_yeast_glugly" --n_out 2 \
-  --rounds 2 --per_round 3 --elites 0 || fail=1
+  --rounds 3 --per_round 4 --elites 0 || fail=1
+# ^ These MUST track the loop's own --rounds/--per_round above. They did not: the loop was
+# raised from 2x3 to 3x4 and this line was left behind, so ar195_verify correctly reported
+# `rounds=3 wanted 2` against a cell that was exactly what the loop asked for. That is the
+# tool doing its job -- §1.6 is a whole section about the launcher and the artefact drifting
+# apart, and the launcher was the one that was wrong. Recorded rather than quietly fixed,
+# because a verifier that cries wolf gets ignored, and the wolf here was the sbatch.
 
 echo "yd207 verification fail=$fail"
 exit $fail
