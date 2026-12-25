@@ -700,6 +700,34 @@ labels.npz   val_labels (20000, 2)
 is 2-wide because the validation set that matched it was chosen for it. That is §1.6 applied
 to the setting that was wrong — read from the artefact, not from the launcher.
 
+Its first scored design, at the 15-minute cap on a MIG slice:
+
+```
+[time cap 900.0s hit at ep13 of 100 requested]
+r00_arch_00 r=0.8695 val=0.8017 24,887,042p muon 14ep 992s
+            "Deep dilated convolution tower with shared trunk"
+  per-condition 0.7759 0.8274
+  contrast r_diff 0.1620  recovered 0.1979 (= r2 0.0263 x var 7.5406)
+           r2_explained 0.0262  slope 1.055
+```
+
+Three things in that line, again none of them a result:
+
+- `val=0.8017` is the mean of the two per-condition rs (0.7759 glucose, 0.8274 glycerol) and
+  `r=0.8695` is the `random` panel class scored through column 0 — the three numbers are
+  consistent, which they cannot be if the column selection is wrong.
+- **`slope 1.055`, against the 2-epoch smoke's 2.183**, with `r2_explained` (0.0262)
+  now essentially equal to `r2_from_corr` (0.0263). The difference head is calibrated here
+  and was not there, so the diagnostic separates the two cases rather than always firing.
+  This is the measurement §3.2(g) needs, and it is why `r2_explained` is reported next to
+  `r2_from_corr` instead of only one of them.
+- The proposer, told it is scored on the difference as well as the columns, wrote a **shared
+  trunk** — which is what §2.2's measurement says works on the difference. It was told the
+  fact, not the answer.
+
+`cap_hit` is true for this model (13 of 100 requested epochs), which is §1.5 working and a
+reminder that the per-model budget is still human-measured (§3.2b).
+
 **Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
 `scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
 `n_out` to equal the validation column count in `labels.npz`, recomputes `r2_diff x var(diff)`
