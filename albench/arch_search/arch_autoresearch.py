@@ -1627,6 +1627,25 @@ def main():
                 f"and the leaderboard ranks them against each other; use a fresh --out_dir."
             )
     else:
+        # No marker file, but models already here: this directory predates the flag. Those
+        # models were trained with the plain MSE whatever they say, because nothing else
+        # existed, and resuming into them with the weighted loss would fill one leaderboard
+        # with two objectives -- the state the marker file exists to prevent, arrived at by
+        # the one route the marker file cannot see. Same shape as the `_legacy` check that
+        # guards flank context above.
+        _old = [
+            p
+            for p in Path(args.out_dir).glob("r*_arch_*_meta.json")
+            if "loss_standardization" not in json.loads(p.read_text())
+        ]
+        if _old and cw.applied:
+            raise SystemExit(
+                f"{args.out_dir} holds {len(_old)} model(s) from before the loss was "
+                f"standardisable, so they were trained with the plain MSE, and this run would "
+                f"add weighted ones to the same leaderboard. Pass --loss_standardize off to "
+                f"continue the cell as it was, or use a fresh --out_dir to start the "
+                f"standardised one."
+            )
         _atomic_write_text(_sp, json.dumps(cw.as_meta(), indent=2))
     Xte = _enc(te_s)
     Xsets = {k: _enc(v[0]) for k, v in tests.items()}
