@@ -8,8 +8,17 @@ hands it the same data, the same split, the same input standard, the same recipe
 the same wall-clock budget our loop uses. The only thing that differs between the two systems
 is which designs get proposed.
 
-FOUR THINGS THIS USED TO GET WRONG, each of which would have made the comparison meaningless
+FIVE THINGS THIS USED TO GET WRONG, each of which would have made the comparison meaningless
 while producing a full, plausible leaderboard:
+
+  * It never set the training loop's own shift. `train_one` read `AL_SHIFT_MAX` with a
+    literal default of 10 and only `aa.main()`'s `--wide` branch ever set it to 0 -- a branch
+    this file does not run, under `--export=NONE`, so every design got WideCrop's +-10 over
+    REAL bases plus +-10 of ZERO padding: up to 20 bases of displacement with up to 10
+    columns of the 240-bp input blanked. ar195's 218 models were trained with 0. The stamp
+    hid it, because the harness tuple below omitted exactly that key, so arm1's meta read as
+    ar195's minus the one setting that differed. Both halves are fixed: the value comes from
+    `harness_shift_max`, and it is stamped.
 
   * It carved validation at random out of the training pool. That is the branch
     `load_chr_train_pool` refuses (AGENTS.md: chr7/13 are test, chr19/21/X validation, and
@@ -121,7 +130,19 @@ def main() -> int:
 
     # The input standard is READ, not retyped. A literal 20/10 here keeps the old value the
     # day the context sweep moves the constant, while claiming to be the standard.
-    from albench.arch_search.harness_standard import FLANK_CTX, SHIFT_MAX
+    from albench.arch_search.harness_standard import FLANK_CTX, SHIFT_MAX, harness_shift_max
+
+    # THE TRAINING LOOP'S OWN SHIFT, set explicitly because this file calls train_one
+    # directly and so never runs the branch in aa.main() that used to be the only place it
+    # was set. Jobs run with --export=NONE, so nothing supplies it either: every design
+    # trained here before 2026-12-24 got WideCrop's +-10 over REAL bases plus the loop's
+    # +-10 of ZERO padding, in the arm whose whole purpose is that only the search differs
+    # from ar195. It is 0 because WideCrop already does the shifting (SHIFT_MAX above is the
+    # wrapper's, not the loop's -- they are different numbers with similar names, which is
+    # most of why this was missable). It goes in the environment so the stamp below records
+    # it, and is passed explicitly so the training path does not depend on the environment.
+    HARNESS_SHIFT = harness_shift_max(task="k562", wide=True)
+    os.environ["AL_SHIFT_MAX"] = str(HARNESS_SHIFT)
     from albench.core.contrast import contrast_metrics
     from albench.core.run_status import stop_fields
     from albench.core.time_budget import gpu_class, per_model_cap_min
@@ -131,9 +152,11 @@ def main() -> int:
     # for every design and for every model our loop has trained, so the two searches can be
     # compared on aligned residuals rather than on two different validation sets.
     D = int(float(os.environ.get("EVO_D", "0") or 0)) or None
+    # No `ref_only=`: it selects between two cache FILENAMES and is read only when no
+    # reservoir_cache is given, so passing it here said something true-looking about a pool
+    # it has no effect on. EVO_POOL decides which alleles are present.
     tr_s, tr_y, va_s, va_y = load_chr_train_pool(
         D,
-        ref_only=True,
         val_frac=0.1,
         seed=0,
         reservoir_cache=pool,
@@ -188,8 +211,11 @@ def main() -> int:
     else:
         import random as _random
 
-        _random.seed(seed)  # deterministic given the seed, so a rebuild matches
-        tc = aa.sample_train(spec)
+        # Seeding the global module did NOT make this deterministic: sample_train's default
+        # branch drew from its own fresh random.Random(), so the "deterministic given the
+        # seed" claim above was false and a rebuild could pick a different optimizer. The
+        # generator is now handed in, which is the only way to say it.
+        tc = aa.sample_train(spec, rng=_random.Random(seed))
         # The allowance is the DEFAULT epoch count, not a cap on the schedule. Overriding a
         # design's own epochs with it truncates a one-cycle schedule before it anneals, which
         # costs 0.05-0.18 Pearson r here; set evaluation.allowance to the loop's 80.
@@ -232,6 +258,7 @@ def main() -> int:
         log=lambda s: print(s, flush=True),
         ckpt_dir=job.checkpoints,
         on_epoch=on_epoch,
+        shift_max=HARNESS_SHIFT,
     )
     _atomic_write(
         spent_path, json.dumps({"train_seconds": spent_s + (time.time() - t0), "cap_min": cap_min})
@@ -332,6 +359,9 @@ def main() -> int:
         "val_contrast_recovered": None if vcontrast is None else vcontrast["recovered"],
         "val_contrast": vcontrast,
         "val_mse": info.get("best_val_mse"),
+        # From the training loop itself, beside the stamp above: if these two ever disagree,
+        # the run says so rather than reading as a clean ar195 twin.
+        "shift_max_used": info.get("shift_max_used"),
         **stop_fields(
             info,
             elapsed_s=spent_s + (time.time() - t0),
@@ -342,10 +372,25 @@ def main() -> int:
         "gpu_class": gpu_class(gpu),
         "harness": {
             k: os.environ[k]
-            for k in ("AL_RC_MODE", "AL_ONECYCLE_FULL", "AL_PATIENCE", "AL_EMA", "AL_RECIPE_MODE")
+            for k in (
+                "AL_RC_MODE",
+                "AL_ONECYCLE_FULL",
+                "AL_PATIENCE",
+                "AL_EMA",
+                "AL_RECIPE_MODE",
+                # The key whose ABSENCE made arm1's meta read as ar195's. A setting that
+                # differs between arms and is missing from the stamp cannot be audited.
+                "AL_SHIFT_MAX",
+            )
             if os.environ.get(k)
         }
-        | {"flank_ctx": FLANK_CTX, "shift_max": SHIFT_MAX},
+        # Named apart from the wrapper's shift_max on purpose: one slides a wider window
+        # over real plasmid, the other pads with zeros, and they used to stack.
+        | {
+            "flank_ctx": FLANK_CTX,
+            "shift_max": SHIFT_MAX,
+            "harness_shift_max": HARNESS_SHIFT,
+        },
     }
     _atomic_write(os.path.join(cell, mid + "_meta.json"), json.dumps(meta, indent=2, default=str))
 
@@ -373,6 +418,7 @@ def main() -> int:
                     "length": 200 + 2 * FLANK_CTX,
                     "flank_ctx": FLANK_CTX,
                     "shift_max": SHIFT_MAX,
+                    "harness_shift_max": HARNESS_SHIFT,
                     "rc_averaged": True,
                 },
                 "data": {"pool": os.path.basename(pool), "D": len(tr_s), "n_out": n_out},

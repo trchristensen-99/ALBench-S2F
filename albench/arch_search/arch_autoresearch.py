@@ -23,6 +23,11 @@ from pathlib import Path
 
 import numpy as np
 
+from albench.arch_search.harness_standard import (  # noqa: E402
+    SHIFT_ENV,
+    harness_shift_max,
+    resolve_shift_max,
+)
 from albench.core.contrast import contrast_metrics, format_contrast  # noqa: E402
 from albench.core.paths import REPO_ROOT  # noqa: E402
 from albench.core.run_status import (  # noqa: E402
@@ -335,8 +340,15 @@ def build_opt(model, name, lr, wd):
     return cls(model.parameters(), lr=lr, weight_decay=wd), name
 
 
-def sample_train(spec):
-    """Fill missing training HPs with randomly-varied defaults."""
+def sample_train(spec, rng=None):
+    """Fill missing training HPs with randomly-varied defaults.
+
+    ``rng`` is a ``random.Random`` to draw from. Without it the draws come from a FRESH,
+    OS-seeded generator, which is why seeding the global ``random`` module before calling
+    this does nothing -- the evoloop adapter's ``EVO_SEED`` did exactly that and its
+    docstring's determinism claim was false, so a resumed design could be handed a different
+    optimizer from the one its checkpoint was written with.
+    """
     if (
         os.environ.get("AL_RECIPE_MODE") == "tuned"
     ):  # every model trains with the same, size-specific recipe (AL_TUNED_RECIPE), the one that makes the reference LegNet strong
@@ -369,7 +381,7 @@ def sample_train(spec):
     if (
         os.environ.get("AL_RECIPE_MODE") == "harness"
     ):  # the harness assigns the recipe: Muon with a small spread around the settings that every recipe study found equivalent
-        r = random.Random()
+        r = rng if rng is not None else random.Random()
         return {
             "optimizer": "muon",
             "lr": r.choice([1e-3, 2e-3, 2e-3, 4e-3]),
@@ -378,7 +390,7 @@ def sample_train(spec):
             "epochs": 80,
             "lr_schedule": r.choice(["onecycle", "onecycle", "cosine"]),
         }
-    r = random.Random()
+    r = rng if rng is not None else random.Random()
     out = {
         "optimizer": spec.get("optimizer", r.choice(["muon", "muon", "adamw"])),
         "lr": float(spec.get("lr", 10 ** r.uniform(-3.3, -2.3))),
@@ -409,6 +421,7 @@ def train_one(
     ckpt_dir=None,
     on_epoch=None,
     col_weights=None,
+    shift_max=None,
 ):
     """Train one design; optionally checkpoint every epoch so the run survives being ended.
 
@@ -430,10 +443,19 @@ def train_one(
     library is bought for. The weights average to 1, so the loss keeps its magnitude and
     only the balance between conditions changes; with one output they are all 1.0 and this
     function takes the identical, unweighted path it always did.
+
+    ``shift_max`` is how far the training loop's OWN zero-padded shift may move the window.
+    It has no default: unset, it is read from ``AL_SHIFT_MAX`` (that is the env var's name,
+    kept so every existing caller and stamp still works), and if that is unset too this
+    raises rather than guessing. See ``harness_standard.resolve_shift_max`` for why -- the
+    guess it replaces stacked a second +-10 shift on top of WideCrop's in two live arms.
     """
     import torch
     from torch.utils.data import DataLoader, TensorDataset
 
+    # Resolved once, before anything is built: a run that cannot say how it augments should
+    # fail in the first second, not after a GPU-hour of plausible-looking training.
+    shift_max = resolve_shift_max(shift_max)
     dev = torch.device(device if torch.cuda.is_available() else "cpu")
     model = model.to(dev)
     opt, used = build_opt(model, tc["optimizer"], tc["lr"], tc["weight_decay"])
@@ -555,7 +577,7 @@ def train_one(
     for ep in range(start_ep, epochs):
         model.train()
         for xb, yb in dl:
-            xb = shift(xb.to(dev), int(os.environ.get("AL_SHIFT_MAX", "10")))
+            xb = shift(xb.to(dev), shift_max)  # resolved above; AL_SHIFT_MAX, never a default
             yb = yb.to(dev)
             opt.zero_grad()
             with torch.autocast("cuda", dtype=amp_dt, enabled=amp_on):
@@ -671,6 +693,7 @@ def train_one(
                         "epochs_requested": epochs,
                         "time_cap_s": max_sec,
                         "best_val_mse": best,
+                        "shift_max_used": int(shift_max),
                     },
                     used,
                 )
@@ -719,6 +742,11 @@ def train_one(
             "stop_reason": stop_reason,
             "truncated_by_time": stop_reason == "time_cap",
             "optimizer_used": used,
+            # What the TRAINING LOOP actually passed to `shift()`, not what someone meant to
+            # set. The stamp proves the environment; this proves the code path, and the two
+            # disagreeing is precisely the failure that produced it (a stamp copied from
+            # ar195 while the loop ran on an inherited default of 10).
+            "shift_max_used": int(shift_max),
             **extra,
         },
         used,
@@ -1255,6 +1283,15 @@ def main():
         help="+-shift of the training window with --flank_ctx (default 10); -1 = off",
     )
     ap.add_argument(
+        "--harness_shift_max",
+        type=int,
+        default=None,
+        help="OVERRIDE the training loop's own zero-padded shift (AL_SHIFT_MAX). Leave it "
+        "unset: the value follows the task's standard (0 with --flank_ctx, because WideCrop "
+        "already shifts over real bases; 0 for --task yeast; 10 on the bare insert). A run "
+        "that passes this is deliberately non-standard and says so in its stamp.",
+    )
+    ap.add_argument(
         "--elites",
         type=int,
         default=0,
@@ -1472,7 +1509,10 @@ def main():
 
         tr_s, tr_y, va_s, va_y = load_chr_train_pool(
             args.D,
-            ref_only=True,
+            # Only meaningful without a pool file: it chooses between the two chr_train
+            # caches. With --reservoir_cache the pool decides, so asserting it here says
+            # something the call cannot honour.
+            ref_only=None if args.reservoir_cache else True,
             val_frac=0.1,
             seed=0,
             reservoir_cache=args.reservoir_cache,
@@ -1533,12 +1573,34 @@ def main():
                 f"{args.out_dir} was started with {open(_cp).read()}; pass the same flags"
             )
         _cp.write_text(json.dumps({"F": args.ctx_F, "S": args.ctx_S}))
-        os.environ["AL_SHIFT_MAX"] = "0"  # WideCrop shifts over real bases
         args.seq_len = 200 + 2 * args.ctx_F  # the contract the proposer and the coder see
     elif _cp.exists():
         raise SystemExit(
             f"{args.out_dir} was started with flank context; pass the same flags or use a fresh --out_dir"
         )
+
+    # The training loop's OWN shift, on EVERY branch. It used to be set only inside
+    # `if args.wide:`, so a yeast run (flank_ctx = shift_max = -1, hence not wide) fell
+    # through to train_one's literal default of 10 and slid a 150-bp promoter over zeros.
+    # It is the task's standard, so it is resolved once, here, and stamped below.
+    _std_shift = harness_shift_max(task="yeast" if yeast else "k562", wide=args.wide)
+    if args.harness_shift_max is not None:  # a deliberately different arm, which says so
+        print(
+            f"  NOTE --harness_shift_max {args.harness_shift_max} replaces the "
+            f"{'yeast' if yeast else 'k562'} standard ({_std_shift}); this run is NOT "
+            "comparable with the study's numbers",
+            flush=True,
+        )
+        _std_shift = int(args.harness_shift_max)
+    _pre = os.environ.get(SHIFT_ENV)
+    if _pre is not None and int(_pre) != _std_shift:
+        # Inheriting a stale value from the environment is exactly how this went wrong.
+        raise SystemExit(
+            f"{SHIFT_ENV}={_pre} in the environment but this run's standard is {_std_shift} "
+            f"(task={'yeast' if yeast else 'k562'}, wide={args.wide}). Unset it, or pass "
+            f"--harness_shift_max {_pre} to say the difference is deliberate."
+        )
+    os.environ[SHIFT_ENV] = str(_std_shift)
 
     def _enc(seqs):
         if yeast:
@@ -1568,6 +1630,11 @@ def main():
         )
         if os.environ.get(k)
     }
+    # Unconditionally, and outside the `if os.environ.get(k)` filter above: an augmentation
+    # that differs between arms and is ABSENT from the stamp is how this bug stayed invisible
+    # for a month. arm1's meta read as ar195's minus the one key that differed. A missing key
+    # is not "the default", it is "nobody knows", and the readouts cannot tell them apart.
+    args.harness[SHIFT_ENV] = str(_std_shift)
     if args.wide:
         args.harness.update({"flank_ctx": args.ctx_F, "shift_max": args.ctx_S})
 
@@ -1695,8 +1762,13 @@ def main():
                 # Bound, not passed through: the agent loop calls train_one itself and would
                 # otherwise train with the unweighted loss while the default loop trained
                 # with the weighted one, which is the kind of difference that is invisible
-                # in the artefacts and fatal in a comparison.
-                train_one=functools.partial(train_one, col_weights=cw.weights),
+                # in the artefacts and fatal in a comparison. The shift is bound for the
+                # same reason and is the case that actually happened -- a caller that does
+                # not pass it inherits whatever the environment holds, and the two arms this
+                # fix is for inherited a value nobody chose.
+                train_one=functools.partial(
+                    train_one, col_weights=cw.weights, shift_max=_std_shift
+                ),
                 sample_train=sample_train,
                 predict_rc=predict_rc,
                 wrap_model=_wrap,
@@ -2086,6 +2158,10 @@ def main():
                 "loss_standardization": cw.as_meta(),
                 "val_mse": info.get("best_val_mse"),
                 "val_mse_is_weighted": bool(info.get("val_mse_is_weighted", False)),
+                # From the training loop itself, beside args.harness["AL_SHIFT_MAX"] below.
+                # The stamp says what the environment held; this says what the code used,
+                # and a reader can check they agree instead of trusting one of them.
+                "shift_max_used": info.get("shift_max_used"),
                 # Truncation, stated rather than inferred, in the shared vocabulary
                 # (albench/core/run_status.py): epochs_trained, epochs_requested,
                 # time_cap_s, train_time_sec, stop_reason, truncated_by_time, cap_hit,

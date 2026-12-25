@@ -214,7 +214,7 @@ def label_columns(z, fname: str, want: list[str] | None = None):
 
 def load_chr_train_pool(
     D: int | None,
-    ref_only: bool = True,
+    ref_only: bool | None = None,
     val_frac: float = 0.1,
     seed: int = 0,
     reservoir_cache: str | Path | None = None,
@@ -237,8 +237,31 @@ def load_chr_train_pool(
     the boundary (see the refusal below for the measurement). That path is now refused;
     ``unsafe_random_val_carve=True`` is the explicit, stamped opt-out that exists only
     to reproduce an old number, and such a run is not comparable with the study's.
+
+    ``ref_only`` CHOOSES BETWEEN TWO CACHE FILENAMES and nothing else, so it applies only
+    when no ``reservoir_cache`` is given. Passing it alongside one asserts something the
+    call cannot honour -- an all-alleles pool went through a call that read
+    ``ref_only=True`` -- so that combination now says so out loud instead of ignoring the
+    argument, and raises under ``HP_STRICT_REF_ONLY=1``. Its default is ``None``, "not
+    asserted", so a caller that passes nothing is making no claim rather than a silent one.
     """
     if reservoir_cache is not None:
+        if ref_only is not None:
+            _msg = (
+                f"ref_only={ref_only} has NO EFFECT with reservoir_cache="
+                f"{Path(reservoir_cache).name}: it only selects between "
+                "chr_train_ref_only.npz and chr_train_all_alleles.npz, and neither is "
+                "read here. The pool file decides which alleles are present. Drop the "
+                "argument, or point reservoir_cache at a pool built the way you meant."
+            )
+            if os.environ.get("HP_STRICT_REF_ONLY", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            ):
+                raise RuntimeError(_msg)
+            print(f"  WARNING {_msg}", flush=True)
         cache_path = Path(reservoir_cache)
         z = np.load(cache_path, allow_pickle=True)
         fname = cache_path.name
@@ -295,7 +318,9 @@ def load_chr_train_pool(
                     "to bypass."
                 )
     else:
-        fname = "chr_train_ref_only.npz" if ref_only else "chr_train_all_alleles.npz"
+        # None means "not asserted", and the reference-allele cache is what this has always
+        # loaded when nobody said otherwise; only an explicit False asks for all alleles.
+        fname = "chr_train_all_alleles.npz" if ref_only is False else "chr_train_ref_only.npz"
         z = np.load(CACHE / fname, allow_pickle=True)
     seqs = z["sequences"]
     labels, label_cols = label_columns(z, fname)
@@ -1224,7 +1249,9 @@ def run_search(args):
     )
     train_seqs, train_labels, val_seqs, val_labels = load_chr_train_pool(
         args.D,
-        ref_only=args.ref_only,
+        # Not asserted when a pool file is named: --ref_only picks between two caches, and
+        # neither is read in that case. Passing it anyway is what made it look honoured.
+        ref_only=None if getattr(args, "reservoir_cache", None) else args.ref_only,
         val_frac=0.1,
         seed=args.data_seed,
         reservoir_cache=getattr(args, "reservoir_cache", None),

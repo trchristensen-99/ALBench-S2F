@@ -64,6 +64,7 @@ def _run(ckpt=None, on_epoch=None, seed=0):
         log=lambda *_: None,
         ckpt_dir=ckpt,
         on_epoch=on_epoch,
+        shift_max=0,  # stated, because train_one no longer has a default to fall back on
     )
 
 

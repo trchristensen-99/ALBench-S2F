@@ -7,6 +7,7 @@ a tiny CPU dataset without spending any LLM budget.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from pathlib import Path
@@ -112,7 +113,10 @@ def make_harness(tmp: Path):
         te_oracle=te_oracle,
         gpu="cpu",
         cap_min=1.0,
-        train_one=aa.train_one,
+        # Bound as arch_autoresearch.main binds it: the training-loop shift has no default,
+        # so a bundle that does not carry it is a bundle whose models would be augmented by
+        # whatever the environment happened to hold.
+        train_one=functools.partial(aa.train_one, shift_max=0),
         sample_train=aa.sample_train,
         predict_rc=aa.predict_rc,
         pear=aa.pear,

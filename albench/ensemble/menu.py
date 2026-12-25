@@ -561,24 +561,38 @@ def _harness_reads_shift_env(aa: Any) -> bool:
     import inspect
 
     try:
+        # Since 2026-12-24 the trainer resolves the shift through
+        # harness_standard.resolve_shift_max, so the literal no longer appears in its body;
+        # the keyword argument is the current way of saying "this harness can be told".
+        if "shift_max" in inspect.signature(aa.train_one).parameters:
+            return True
         return "AL_SHIFT_MAX" in inspect.getsource(aa.train_one)
-    except (OSError, TypeError):
+    except (OSError, TypeError, ValueError):
         return False
 
 
 @contextmanager
 def _harness_scope(patience: int | None, shift_by_wrapper: bool):
-    """Training-loop settings for one fit: the patience (``AL_PATIENCE``) and, for a member whose window shift is done by the flank-context
-    wrapper, the harness's own zero-padded shift switched off (``AL_SHIFT_MAX=0``). A harness that predates that variable has the shift
-    hard-coded, so its ``shift`` function is replaced by the identity for the duration: otherwise the two shifts would stack and the
-    zero padding would reach into the window."""
+    """Training-loop settings for one fit: the patience (``AL_PATIENCE``) and the harness's own zero-padded shift (``AL_SHIFT_MAX``),
+    which is 0 for a member whose window shift is done by the flank-context wrapper -- otherwise the two shifts would stack and the
+    zero padding would reach into the window -- and the human bare-insert standard otherwise. A harness that predates that variable has
+    the shift hard-coded, so its ``shift`` function is replaced by the identity for the duration.
+
+    BOTH branches set it. Setting it only on the wrapper branch left the other one relying on a default inside the trainer, which is the
+    shape of the bug that cost the evoloop arm and every yeast architecture-search model -- and the value never reached the stamp."""
     from contextlib import ExitStack
+
+    from albench.arch_search.harness_standard import harness_shift_max
 
     with ExitStack() as stack:
         if patience is not None:
             stack.enter_context(_env_override("AL_PATIENCE", str(int(patience))))
+        stack.enter_context(
+            _env_override(
+                "AL_SHIFT_MAX", str(harness_shift_max(task="k562", wide=shift_by_wrapper))
+            )
+        )
         if shift_by_wrapper:
-            stack.enter_context(_env_override("AL_SHIFT_MAX", "0"))
             from albench.arch_search import arch_autoresearch as aa
 
             if not _harness_reads_shift_env(aa) and hasattr(aa, "shift"):

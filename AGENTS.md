@@ -116,6 +116,12 @@ them. A run that deliberately differs says so with an explicit flag (`--flank_ct
 `INPUT_LEN`, and use `flank_context.wide_onehot` / `flank_context.wrap` rather than your own padding. The value stays at 20 until the context and shift sweeps (`sw38_` cells) show something better; if they do, edit
 `harness_standard.py` and nothing else.
 
+**There are two shifts and only one of them is yours to set.** `flank_context.WideCrop` slides a wider window over *real* plasmid bases; the training loop's own `shift()` slides the already-cropped tensor and fills
+what it vacates with *zeros*. The second is correct only on the bare insert. `harness_standard.harness_shift_max(task=..., wide=...)` is the one place that decides it (0 with flank context, 0 for yeast — see
+`albench/yeast/standard.py` — and 10 on the bare insert), and `train_one` **raises** rather than defaulting when nobody has said. It used to default to 10, which two arms that bypass `main()` inherited without anyone
+choosing it: every evoloop design and every yeast architecture-search model got both shifts at once, and the value was missing from the stamp, so the metas read as the control arm's. Any new caller of `train_one`
+passes `shift_max=` or sets `AL_SHIFT_MAX`, and stamps it.
+
 **AlphaGenome-based students are baselines, never members.** AlphaGenome-FT students (frozen or fine-tuned) are reported as a baseline and a ceiling, individually and as an ensemble. They are not
 members of the per-D ensembles and are not used in scaling or reservoir comparisons: the encoder carries a lot of outside knowledge and is architecturally close to the oracle ensemble that labels the data.
 Students that learn only from the training set (the menu, the published MPRA-LegNet with many independent seeds, AutoResearch runs) are the ones that measure what a corpus adds.

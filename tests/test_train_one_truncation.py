@@ -60,6 +60,7 @@ def _run(epochs, max_sec):
         device="cpu",
         max_sec=max_sec,
         log=lambda *_: None,
+        shift_max=0,  # stated, because train_one no longer has a default to fall back on
     )
 
 
@@ -119,6 +120,7 @@ def test_train_one_trains_a_two_condition_model_end_to_end():
         device="cpu",
         max_sec=10_000,
         log=lambda *_: None,
+        shift_max=0,
     )
     assert model is not None
     assert info["epochs_trained"] == 3
