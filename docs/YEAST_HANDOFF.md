@@ -462,8 +462,12 @@ runtime is roughly 10x mammalian per sequence and the yeast ladder starts at 600
 `time_budget.py` and nothing else. The harness writes `cap_hit` so the audit has something to
 read.
 
-**(c) Only 5 of the 9 reservoir strategies run under `--task yeast`, and there is no yeast
-`genomic` reservoir.**
+**(c) Only 5 of the 9 reservoir strategies run under `--task yeast`, there is no yeast
+`genomic` reservoir, and none of them can be labelled in TWO conditions.**
+A generated sequence has no de Boer measurement, and the only competent yeast oracle (ye43
+DREAM-RNN) predicts one condition. So every generated reservoir is single-condition, and a
+reservoir × acquisition comparison **on the contrast objective** cannot be run at all today —
+only on the single-condition one. Say which objective a Track B result is about.
 Working: `random`, `random_gc_sweep`, `motif_shared_core`, `motif_ct_enriched`,
 `motif_syntax_core` — the ones that *generate*. The ones that *derive*
 (`partial_mutagenesis`, `evoaug_structural`, `gc_matched`, `dinuc_shuffle`) are refused
