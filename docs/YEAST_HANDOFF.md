@@ -183,12 +183,15 @@ thing while the run did something else:
 
 | setting | how it was wrong |
 |---|---|
+| the organism in the prompt | `propose.TASK` was the K562 paragraph for **every** task, so a `--task yeast` run opened "predict … a 200bp **human** DNA sequence … (episomal plasmid MPRA, **K562**)" one paragraph above a `CONTRACT` saying `(batch, 4, 150)`. Fixed 2026-12-24 (`propose.TASK_YEAST`); found by reading `prompts/prompt_r00.txt`, not the code |
 | proposer model | `LLM_MODEL` defaulted to a cheaper model for **139 cells** |
 | `n_out` vs. validation column count | training got 2 columns while validation got 1, for a week |
 | RC mode | `AL_RC_MODE` was never set; cost **0.032 genomic r** |
 | the input standard | a launcher comment said "taken from harness_standard" and was worth nothing |
 | `AR_PER` / `AR_ROUNDS` | applied, then clobbered by a `case` fallback on the array index |
 | the time cap | see [§1.5](#15-time-caps-must-scale-with-d-and-with-the-gpu) |
+| which **kind** of label a yeast run trained on | not recorded at all before 2026-12-24; measured and oracle corpora are both yeast, both the right shape, and both produce plausible numbers. Now `label_source` on every meta, and `ar195_verify` **fails** a cell whose models disagree |
+| whether the loss was balanced per condition | likewise not recorded; now `loss_standardization` on every meta, with the weights and the variances they came from |
 
 The tool that accepts only artefacts (`config.json`, `labels.npz`, model metas) as evidence:
 
