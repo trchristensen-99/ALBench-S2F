@@ -684,7 +684,20 @@ train=30,000 val=20,000 test=6,349 evals=8
 ```
 
 i.e. the **pool** decided the condition count and the validation set followed it, which is
-the property that makes the default safe rather than merely convenient.
+the property that makes the default safe rather than merely convenient. And the cell's own
+`config.json` and `labels.npz` say the same thing without the log:
+
+```
+config.json  task=yeast  n_out=2  seq_len=150  channels=4  wide=False
+             flank_ctx=-1  shift_max=-1
+             reservoir_cache=.../pair_GluGly_d30000.npz
+             val_cache=.../val_glugly20k.npz          <- resolved, not passed
+labels.npz   val_labels (20000, 2)
+```
+
+`n_out=2` there was never typed by anyone: it is the pool's column count, and `val_labels`
+is 2-wide because the validation set that matched it was chosen for it. That is §1.6 applied
+to the setting that was wrong — read from the artefact, not from the launcher.
 
 **Read back out of the artefacts**, by `scratchpad/dec24/yd207_check.py` and
 `scratchpad/dec23/ar195_verify.py` — never from the launcher. The first requires each meta's
