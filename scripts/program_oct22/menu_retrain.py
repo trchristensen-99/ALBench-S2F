@@ -314,7 +314,13 @@ def main() -> None:
                 tc["epochs"] = 3
             t0 = time.time()
             try:
-                model, info, used = train_one(net, Xtr, ytr, Xva, yva, tc, max_sec=cap_min * 60)
+                # This script predates the flank-context standard and trains on the bare
+                # 200-bp insert, so the loop's own zero-padded shift is the human 10 it
+                # always used. Stated, because train_one no longer defaults -- without it
+                # the old runs this file exists to reproduce would stop reproducing.
+                model, info, used = train_one(
+                    net, Xtr, ytr, Xva, yva, tc, max_sec=cap_min * 60, shift_max=10
+                )
             except Exception as ex:  # noqa: BLE001 - one bad entry must not stop the shard
                 model, info, used = None, {"error": f"{type(ex).__name__}: {str(ex)[:100]}"}, None
             if model is None:

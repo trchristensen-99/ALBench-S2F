@@ -328,7 +328,12 @@ def main() -> None:
     if wide:
         if os.environ.get("AL_FLANK_SHIFT") == "1":
             raise SystemExit("--flank_ctx/--shift_max replace AL_FLANK_SHIFT; unset it")
-        os.environ["AL_SHIFT_MAX"] = "0"  # the WideCrop wrapper does the shifting, on real bases
+    # On BOTH branches. Set only under `if wide:`, the bare-insert path fell through to a
+    # default inside train_one and the value never reached the stamp -- the same shape as the
+    # bug that cost the evoloop arm and every yeast architecture-search model.
+    from albench.arch_search.harness_standard import harness_shift_max
+
+    os.environ["AL_SHIFT_MAX"] = str(harness_shift_max(task="k562", wide=wide))
 
     def _enc(seqs):
         return wide_onehot(seqs, ctx_F + ctx_S) if wide else one_hot(seqs, args.seq_len)
