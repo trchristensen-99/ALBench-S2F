@@ -831,7 +831,15 @@ def train_member(
         int(info.get("epochs_trained", 0)),
         (time.time() - t0) / 60.0,
         int(n_params),
-        {"cap_minutes": cap, "shift_max": shift_max if flank_ctx else None},
+        # Two shifts, two keys. `shift_max` is the flank-context wrapper's, over REAL bases;
+        # `harness_shift_max` is the training loop's own, over ZEROS, read back from the fit
+        # itself rather than from what was set -- they used to stack, and only one of them
+        # was ever written down.
+        {
+            "cap_minutes": cap,
+            "shift_max": shift_max if flank_ctx else None,
+            "harness_shift_max": info.get("shift_max_used"),
+        },
         input_context=flank_ctx,
     )
 
