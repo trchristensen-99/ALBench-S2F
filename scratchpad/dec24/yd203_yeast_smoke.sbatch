@@ -43,11 +43,17 @@ nvidia-smi --query-gpu=name --format=csv,noheader || true
 fail=0
 
 echo "############ 1. REFUSALS (each must exit non-zero) ############"
-echo "--- no --val_cache ---"
+# SUPERSEDED 2026-12-24. This used to assert that --task yeast REFUSES to start without
+# --val_cache. It no longer does: it resolves the yeast validation asset whose label-column
+# count matches the corpus, and prints which one. The guard's purpose -- never reach for the
+# human chr19/21/X default -- is served better by that than by refusing, and the replacement
+# checks (a corpus and a validation set that disagree on column count, in BOTH directions)
+# are in scratchpad/dec24/yd207_two_condition.sbatch. Run that one; this is kept so the
+# single-condition numbers in docs/YEAST_HANDOFF.md §3.3 can be reproduced.
+echo "--- no --val_cache: now RESOLVES the matching yeast validation set, not refused ---"
 .venv/bin/python -m albench.arch_search.arch_autoresearch \
   --task yeast --reservoir_cache "$CORPUS" --D 30000 --out_dir "$OUT/refuse_a" \
-  --rounds 1 --per_round 1 2>&1 | tail -6
-if [ "${PIPESTATUS[0]}" -eq 0 ]; then echo "FAIL: ran without --val_cache"; fail=1; fi
+  --rounds 0 --per_round 1 2>&1 | grep -E "val_cache|task=yeast" | head -3
 
 echo "--- human --flank_ctx on a yeast run ---"
 .venv/bin/python -m albench.arch_search.arch_autoresearch \

@@ -540,6 +540,14 @@ job if any of them *succeeds*. All three fire:
 a human oracle_v3 pool             -> "is stamped 'oracle_v3', the HUMAN K562 oracle ..."
 ```
 
+> **One of those three changed on 2026-12-24.** `--task yeast` without `--val_cache` no
+> longer refuses: it resolves the yeast validation asset whose column count matches the
+> corpus and prints which one it took. The guard's purpose — never reach for the human
+> chr19/21/X default — is served better by that than by refusing, and the replacement guards
+> (a corpus and a validation set that disagree on column count, in **both** directions) are
+> exercised in §3.4. The sbatch above was edited to match; the other two refusals are
+> unchanged.
+
 Then one DREAM-RNN student, 4,199,553 parameters, on the 30k measured corpus, 39 seconds for a
 2-epoch smoke:
 
