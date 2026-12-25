@@ -52,6 +52,7 @@ __all__ = [
     "load_eval_panel",
     "load_validation",
     "panel_summary",
+    "run_label_source",
 ]
 
 
@@ -161,6 +162,18 @@ def default_corpus(D: int, family: str = DEFAULT_CORPUS_FAMILY) -> Path:
             f"{'pair' if family.startswith('pair') else 'pool'}`."
         )
     return p
+
+
+def run_label_source(corpus_source: str, val_source: str) -> str:
+    """What a run's single ``label_source`` field says, given its two files' sources.
+
+    Equal sources give that source. A deliberate mix -- the case an oracle-labelled pool
+    with no oracle-labelled validation set is in -- gives a compound value that no filter
+    for ``"measured"`` or ``"oracle"`` will ever match by accident, which is the point.
+    """
+    if corpus_source == val_source:
+        return corpus_source
+    return f"mixed(train={corpus_source},val={val_source})"
 
 
 def _source_or_raise(stamp: str, path) -> str:
@@ -276,10 +289,14 @@ def load_validation(
         raise YeastLabelSourceError(
             f"the training corpus carries {require_label_source.upper()} labels but {p} is "
             f"stamped {stamp!r}, whose labels are {src.upper()}. A student cannot be selected "
-            f"on a label space it was not trained on: the run would early-stop and rank "
-            f"designs against a different experiment's numbers and report a plausible value "
-            f"for a comparison nobody made. Use a validation set from the same label source, "
-            f"or train on a corpus from this one."
+            f"on a label space it was not trained on without saying so: the run would "
+            f"early-stop and rank designs against a different experiment's numbers and "
+            f"report a plausible value for a comparison nobody made. Use a validation set "
+            f"from the same label source, or -- if the mix is what you want, which it may "
+            f"well be for an oracle-labelled pool that has no oracle-labelled validation "
+            f"set -- pass --mixed_label_sources (--allow-mixed-label-sources in "
+            f"bench33_yeast.py), which permits it and stamps every artefact "
+            f"label_source='mixed(train=...,val=...)' so it can never be read as a pure run."
         )
     seqs = [str(s) for s in z["sequences"]]
     y = np.asarray(z["oracle_labels"], np.float32)

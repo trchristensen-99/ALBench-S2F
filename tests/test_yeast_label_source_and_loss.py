@@ -50,6 +50,18 @@ def test_the_architecture_search_default_is_the_real_experimental_labels():
     assert standard.ARCH_SEARCH_LABEL_SOURCE == "measured"
 
 
+def test_a_deliberate_mix_is_stamped_so_no_filter_matches_it_by_accident():
+    # An oracle-labelled generated pool has no oracle-labelled validation set, so the mix is
+    # a real case and is allowed with a flag. What it must never do is read as a pure run.
+    from albench.yeast.data import run_label_source
+
+    assert run_label_source("measured", "measured") == "measured"
+    assert run_label_source("oracle", "oracle") == "oracle"
+    mixed = run_label_source("oracle", "measured")
+    assert mixed not in standard.LABEL_SOURCES
+    assert "oracle" in mixed and "measured" in mixed
+
+
 def test_single_output_weights_are_exactly_one_and_not_applied():
     # The property that makes this change a no-op for every human run ever recorded.
     cw = condition_weights(np.random.default_rng(0).normal(size=1000), mode="auto")

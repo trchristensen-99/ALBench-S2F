@@ -43,6 +43,7 @@ import numpy as np
 
 from albench.core.contrast import contrast_metrics, format_contrast
 from albench.core.label_scaling import condition_weights
+from albench.yeast.data import run_label_source
 from albench.yeast.encoding import onehot, reverse_complement
 from albench.yeast.standard import (
     CHANNELS,
@@ -425,7 +426,10 @@ def train_student(
         # DREAM expression, or the ye43 oracle's predictions. Both are legitimate and they
         # are not comparable with each other, so the artefact says which, at the top level
         # where a reader and `ar195_verify` will find it rather than only inside `corpus`.
-        "label_source": corpus_meta.get("label_source"),
+        "label_source": run_label_source(
+            corpus_meta.get("label_source", "unknown"), val_meta.get("label_source", "unknown")
+        ),
+        "corpus_label_source": corpus_meta.get("label_source"),
         "corpus_label_id": corpus_meta.get("label_id"),
         "val_label_source": val_meta.get("label_source"),
         "val_label_id": val_meta.get("label_id"),

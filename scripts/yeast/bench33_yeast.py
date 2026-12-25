@@ -41,6 +41,7 @@ from albench.yeast.data import (  # noqa: E402
     load_corpus,
     load_eval_panel,
     load_validation,
+    run_label_source,
 )
 from albench.yeast.harness import RECIPES, save_labels, train_student  # noqa: E402
 
@@ -96,6 +97,13 @@ def main() -> int:
         "a corpus of the other kind is refused by name.",
     )
     ap.add_argument(
+        "--allow-mixed-label-sources",
+        action="store_true",
+        help="allow a validation set from the other label source than the corpus (an "
+        "oracle-labelled generated pool has no oracle-labelled validation set). Every "
+        "artefact is then stamped label_source='mixed(train=...,val=...)'.",
+    )
+    ap.add_argument(
         "--standardize-loss",
         default="auto",
         choices=["auto", "on", "off"],
@@ -115,8 +123,9 @@ def main() -> int:
         a.val,
         train_seqs=tr_s,
         n_cols=c_meta["n_label_cols"],
-        require_label_source=c_meta["label_source"],
+        require_label_source=None if a.allow_mixed_label_sources else c_meta["label_source"],
     )
+    run_src = run_label_source(c_meta["label_source"], v_meta["label_source"])
     panel = load_eval_panel(
         a.panel, classes=tuple(a.classes.split(",")), max_per_class=a.max_per_class or None
     )
@@ -142,19 +151,19 @@ def main() -> int:
         (p.name, j.get("label_source"), (j.get("loss_standardization") or {}).get("applied"))
         for p in sorted(out.glob("*_meta.json"))
         for j in [json.loads(p.read_text())]
-        if j.get("label_source") not in (None, c_meta["label_source"])
+        if j.get("label_source") not in (None, run_src)
     ]
     if _mixed:
         raise SystemExit(
             f"{out} already holds students trained on {_mixed[0][1]!r} labels and this run "
-            f"would add {c_meta['label_source']!r} ones. Use a different --out-root."
+            f"would add {run_src!r} ones. Use a different --out-root."
         )
     save_labels(out, va_y, panel)
     log.info(
         "corpus=%s (%s, %s labels) D=%d cols=%d (%s) val=%s n=%d cols=%d panel=%s",
         corpus_path.name,
         c_meta["label_id"],
-        c_meta["label_source"],
+        run_src,
         len(tr_s),
         c_meta["n_label_cols"],
         ", ".join(c_meta["conditions"]),

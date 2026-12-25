@@ -1117,6 +1117,16 @@ def main():
         "source, and both are written into every model's meta so the two cannot be mixed or "
         "compared by accident.",
     )
+    ap.add_argument(
+        "--mixed_label_sources",
+        action="store_true",
+        help="yeast only: allow a validation set from the other label source than the "
+        "training corpus. It is a real case -- an oracle-labelled generated pool has no "
+        "oracle-labelled validation set, only the measured DREAM one -- and it is not the "
+        "default, because the quiet version of it selects models on a different "
+        "experiment's numbers. Every artefact is then stamped "
+        "label_source='mixed(train=...,val=...)' instead of a bare source.",
+    )
     # Whether the loss is balanced across conditions. 'auto' = balance a multi-condition
     # run, leave a single-condition run exactly as it was, which is why this cannot move a
     # human number. See albench/core/label_scaling.py for the arithmetic and for why the
@@ -1339,6 +1349,7 @@ def main():
             load_corpus,
             load_eval_panel,
             load_validation,
+            run_label_source,
         )
         from albench.yeast.encoding import onehot as yeast_onehot
         from albench.yeast.standard import (
@@ -1391,8 +1402,9 @@ def main():
             args.val_cache,
             train_seqs=tr_s,
             n_cols=_cm["n_label_cols"],
-            require_label_source=_cm["label_source"],
+            require_label_source=None if args.mixed_label_sources else _cm["label_source"],
         )
+        run_src = run_label_source(_cm["label_source"], _vc["label_source"])
         print(
             f"  task=yeast corpus={_cm['path']} labels={_cm['label_id']} "
             f"({_cm['label_source']}) n={_cm['n']:,} "
@@ -1406,7 +1418,11 @@ def main():
         # trained on measurements and half on oracle predictions is a leaderboard of two
         # different experiments, and nothing in the per-model numbers would say so.
         _ls_file = Path(args.out_dir) / "label_source.json"
-        _ls_now = {"label_source": _cm["label_source"], "corpus_label_id": _cm["label_id"]}
+        _ls_now = {
+            "label_source": run_src,
+            "corpus_label_id": _cm["label_id"],
+            "val_label_id": _vc["label_id"],
+        }
         if _ls_file.exists():
             _ls_was = json.loads(_ls_file.read_text())
             if _ls_was.get("label_source") != _ls_now["label_source"]:
@@ -2025,7 +2041,7 @@ def main():
                 # necessarily runs on oracle predictions, because a generated sequence has no
                 # measurement. Both are legitimate, neither is comparable with the other, and
                 # this is the field that says which one a number came from.
-                "label_source": _cm.get("label_source") if yeast else "oracle",
+                "label_source": run_src if yeast else "oracle",
                 "corpus_label_id": _cm.get("label_id") if yeast else "oracle_v3",
                 "val_label_id": _vc.get("label_id") if yeast else None,
                 # Whether the loss was balanced across conditions, and with what. Without it
