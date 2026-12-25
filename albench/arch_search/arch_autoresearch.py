@@ -1777,6 +1777,13 @@ def main():
                 elites=args.elites,
                 local_share=_s0 + (_s1 - _s0) * _frac,
                 cap_min=cap_min,
+                # The TASK paragraph used to be the K562 one for every task, so a yeast run
+                # briefed the proposer on the wrong organism, assay and length (see
+                # propose.TASK_YEAST). n_out likewise: the CONTRACT said "(batch,)" while
+                # the round note said "(batch,2)", and a proposal that believed the contract
+                # died on a broadcast error after its whole training slot was spent.
+                task=args.task,
+                n_out=n_out,
             )
             # The elite block only exists from the second round on, so saving the first
             # round's prompt and the phase split saved every prompt that CANNOT contain one:

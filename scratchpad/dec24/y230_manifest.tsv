@@ -1,0 +1,27 @@
+# y230: yeast architecture-search cells, one row per CELL, grouped into array jobs.
+#
+# job   cell                  arm        rep  extra flags (passed verbatim to arch_autoresearch)
+#
+# Replicates of one arm are deliberately spread across DIFFERENT array tasks, so a job that
+# dies costs one replicate of several arms rather than a whole arm, and so no arm's within-arm
+# spread is also a within-GPU/within-hour spread. The within-arm replicate is the baseline
+# every between-arm number is read against (YEAST_HANDOFF.md 1.2), so it must not be the
+# cheaper kind of pair.
+1	y230_base_r1	base	1	-
+1	y230_prixfixe_r1	prixfixe	1	--context_file CTXDIR/y230_ctx_prixfixe.txt
+1	y230_placebo_r1	placebo	1	--context_file CTXDIR/y230_ctx_placebo.txt
+2	y230_base_r2	base	2	-
+2	y230_prixfixe_r2	prixfixe	2	--context_file CTXDIR/y230_ctx_prixfixe.txt
+2	y230_elites_r1	elites	1	--elites 4 --local_share 0.25:0.60
+3	y230_base_r3	base	3	-
+3	y230_placebo_r2	placebo	2	--context_file CTXDIR/y230_ctx_placebo.txt
+3	y230_framing_r1	framing	1	--style explore_reflect
+4	y230_base_r4	base	4	-
+4	y230_prixfixe_r3	prixfixe	3	--context_file CTXDIR/y230_ctx_prixfixe.txt
+4	y230_elites_r2	elites	2	--elites 4 --local_share 0.25:0.60
+5	y230_prixfixe_r4	prixfixe	4	--context_file CTXDIR/y230_ctx_prixfixe.txt
+5	y230_placebo_r3	placebo	3	--context_file CTXDIR/y230_ctx_placebo.txt
+5	y230_framing_r2	framing	2	--style explore_reflect
+6	y230_placebo_r4	placebo	4	--context_file CTXDIR/y230_ctx_placebo.txt
+6	y230_elites_r3	elites	3	--elites 4 --local_share 0.25:0.60
+6	y230_framing_r3	framing	3	--style explore_reflect

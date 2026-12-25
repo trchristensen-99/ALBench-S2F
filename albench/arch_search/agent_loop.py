@@ -62,7 +62,7 @@ import numpy as np
 
 from albench.arch_search import propose as _propose
 from albench.arch_search.arch_autoresearch import _record_failure
-from albench.arch_search.propose import CONTRACT, SYSTEM, TASK, build_arch_prompt
+from albench.arch_search.propose import SYSTEM, build_arch_prompt, contract_text, task_text
 from albench.arch_search.validate import build_and_check
 from albench.core.run_status import stop_fields
 
@@ -1474,9 +1474,16 @@ def stage_coordinate(ctx: AgentCtx, plan: dict) -> None:
 def coder_prompt(ctx: AgentCtx, item: dict) -> tuple[str, str]:
     args = ctx.args
     user = CODER_USER.format(
-        task=TASK.format(D=args.D),
-        contract=CONTRACT.format(
-            seq_len=args.seq_len, max_params=args.max_params, max_fwd_ms=400.0
+        task=task_text(
+            getattr(args, "task", "k562"),
+            args.D,
+            seq_len=args.seq_len,
+            n_out=int(getattr(args, "n_out", 1) or 1),
+        ),
+        contract=contract_text(
+            seq_len=args.seq_len,
+            max_params=args.max_params,
+            n_out=int(getattr(args, "n_out", 1) or 1),
         ),
         max_params=args.max_params,
         max_min=ctx.h.cap_min,
@@ -1502,9 +1509,16 @@ def repair_prompt(
             "EARLIER ATTEMPTS FAILED WITH: " + " | ".join(r[:120] for r in reasons[:-1]) + "\n"
         )
     user = REPAIR_USER.format(
-        task=TASK.format(D=args.D),
-        contract=CONTRACT.format(
-            seq_len=args.seq_len, max_params=args.max_params, max_fwd_ms=400.0
+        task=task_text(
+            getattr(args, "task", "k562"),
+            args.D,
+            seq_len=args.seq_len,
+            n_out=int(getattr(args, "n_out", 1) or 1),
+        ),
+        contract=contract_text(
+            seq_len=args.seq_len,
+            max_params=args.max_params,
+            n_out=int(getattr(args, "n_out", 1) or 1),
         ),
         max_params=args.max_params,
         max_min=ctx.h.cap_min,

@@ -1,0 +1,80 @@
+GENERAL NOTES ON NEURAL NETWORK DESIGN (facts, not instructions).
+
+This block is the length-matched, domain-free control for the Prix Fixe arm. Everything in
+it is true and is general machine-learning knowledge that applies to essentially any
+one-dimensional sequence regression problem. Nothing in it is specific to this organism,
+this assay, this library or this sequence length, and nothing in it reports a measurement
+made on data of this kind. It exists so that "the proposer was given a page of authoritative
+background" and "the proposer was given findings about THIS task" are two different
+conditions rather than one. Do not read its presence as a hint that any of it is more
+relevant here than usual.
+
+DEPTH AND OPTIMISATION. Residual connections let gradients reach early layers in deep
+stacks and are the reason very deep convolutional networks became trainable at all; without
+them, accuracy degrades as depth grows even on the training set. Normalisation layers
+(batch, layer, group) reduce sensitivity to initialisation and to learning-rate choice, and
+the choice between them interacts with batch size: batch normalisation estimates its
+statistics from the batch and becomes noisy when the batch is small, while layer and group
+normalisation do not.
+
+RECEPTIVE FIELD. In a convolutional stack the receptive field grows linearly with depth for
+a fixed kernel size and stride, and multiplicatively when stride or dilation is used. A model
+whose receptive field is smaller than the span of the dependency it must capture cannot
+represent that dependency at any width. Dilation, striding and pooling are three different
+ways of buying range, and they differ in what they discard: striding and pooling lose
+resolution, dilation does not but samples sparsely.
+
+ATTENTION AND RECURRENCE. Self-attention is quadratic in sequence length in time and memory,
+which bounds how long an input it can take. Recurrent layers are linear in length but
+sequential in time, so they are slower per step on parallel hardware than convolutions of
+comparable capacity. Both can represent dependencies between distant positions that a shallow
+convolution cannot.
+
+AGGREGATION. How a variable-length representation is reduced to a fixed-size vector is a
+modelling decision, not a formality. Global average pooling discards position entirely;
+global max pooling keeps the strongest evidence and discards how much of it there was;
+attention pooling and flattening keep position, at the cost of parameters and of tying the
+model to one input length.
+
+CAPACITY. Parameter count is a weak predictor of accuracy. Within a family, more parameters
+help until the model can fit the training set, and after that the gain depends on
+regularisation and on data size rather than on capacity. Two models with the same parameter
+count can differ greatly in how those parameters are arranged, and that arrangement is
+usually what matters.
+
+OPTIMISERS AND SCHEDULES. Adaptive optimisers (Adam, AdamW) converge faster than plain SGD
+on heterogeneous architectures and are less sensitive to learning-rate choice; decoupled
+weight decay (AdamW) regularises differently from L2 added to the loss. One-cycle and cosine
+schedules both anneal the learning rate towards zero and typically beat a constant rate for a
+fixed epoch budget. Larger batches allow larger learning rates up to a point, and the useful
+range of that trade-off is problem-specific.
+
+REGULARISATION. Dropout, weight decay and early stopping are not interchangeable: they
+constrain different things, and a setting that helps at one training-set size can hurt at
+another. Ensembling independently trained models reliably improves accuracy over any single
+member, and the gain grows with how much the members' errors differ.
+
+WEIGHT SHARING AND SYMMETRY. A convolution is a linear map constrained to be translation
+equivariant, and that constraint is what makes it cheaper and more sample-efficient than a
+dense layer of the same input size. The same reasoning extends to other symmetries: a model
+built to be equivariant to a transformation does not have to learn that transformation from
+data, which helps most when data are scarce and matters less when they are plentiful. The
+cost is that an equivariance which does not hold in the data is a bias the model cannot
+escape.
+
+MULTI-TASK HEADS. When several correlated targets are predicted at once, a shared trunk with
+late branching and two fully separate towers are the two extremes of a continuum. Sharing
+helps when the targets' useful features overlap and hurts when they conflict; where to branch
+is an empirical question and the answer depends on how correlated the targets are and on how
+much data there is. Loss weighting between heads matters whenever the targets differ in
+scale, because an unweighted sum is dominated by whichever target has the larger spread.
+
+INITIALISATION AND SCALE. The variance of activations through a stack depends on how weights
+are initialised, and schemes that preserve it (He, Xavier) make deep stacks trainable where a
+naive scheme does not. Residual branches are often initialised near zero so that a deep
+network starts close to the identity. Learned scalar gates on residual branches are a cheap
+way to let the network decide how much of each branch to use.
+
+VARIANCE. Retraining the same architecture with a different random seed moves its score, so
+two designs whose scores differ by less than the seed-to-seed spread have not been shown to
+differ at all. This is a property of the training procedure, not of the architectures.

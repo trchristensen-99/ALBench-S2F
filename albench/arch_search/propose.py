@@ -22,7 +22,7 @@ CONTRACT = """\
 CONTRACT (a proposal violating any of this is discarded unscored):
   - define a class `Net(nn.Module)` taking NO constructor arguments
   - forward(x) receives x of shape (batch, 4, {seq_len}) -- one-hot DNA, ACGT order
-  - forward must return shape (batch,) -- one scalar regression output per sequence
+  - forward must return shape {out_shape} -- {out_words}
   - <= {max_params:,} parameters, <= {max_fwd_ms:.0f} ms for a batch-8 CPU forward
   - importable: torch, numpy, math, random, functools, itertools, typing, re
     (no filesystem, network, subprocess or interpreter-internals access)
@@ -58,6 +58,67 @@ sequences. Local sequence motifs (transcription-factor binding sites) are known 
 drive activity, but so are their number, spacing and arrangement, and long-range \
 composition effects are plausible but unestablished.
 """
+
+# The organism is not framing. Until 2026-12-24 a ``--task yeast`` run sent the K562 TASK
+# above verbatim -- "200bp human DNA ... episomal plasmid MPRA, K562" -- sitting one
+# paragraph above a CONTRACT that says ``(batch, 4, 150)``. Read off the artefact
+# (outputs/yd207/cell_yeast_glugly/prompts/prompt_r00.txt), not inferred. Nothing crashed:
+# the proposer wrote 150-bp models because the contract is the binding statement, and simply
+# reasoned about the wrong organism, the wrong assay and the wrong length while doing it.
+# The yeast wording below mirrors the human one sentence for sentence ON PURPOSE -- same
+# register, same closing hedge, no yeast biology the human version does not have an analogue
+# for -- because this string is the CONTROL for the domain-knowledge arms (y230), and a
+# control that smuggles in domain facts cannot measure what adding domain facts is worth.
+TASK_YEAST = """\
+TASK: predict measured expression driven by an 80bp random yeast (S. cerevisiae) promoter \
+sequence in a massively parallel reporter assay (the Random Promoter DREAM Challenge 2022 \
+library; expression measured by sort-seq). The {seq_len}bp input window is the 80bp variable \
+region in its fixed construct context, at a fixed distance from the core promoter. Input is \
+one-hot DNA; target is {target}. Training set size for this run: {D:,} sequences. Local \
+sequence motifs (transcription-factor binding sites) are known to drive expression, but so \
+are their number, spacing and arrangement, and long-range composition effects are plausible \
+but unestablished.
+"""
+
+
+def contract_text(
+    *, seq_len: int, max_params: int, max_fwd_ms: float = 400.0, n_out: int = 1
+) -> str:
+    """The CONTRACT paragraph. ``n_out`` > 1 states the real output shape.
+
+    It used to say "(batch,)" unconditionally while the round note said "(batch,2)", so a
+    two-condition proposal that believed the contract -- the document the prompt calls
+    binding -- died on a broadcast error with its whole training slot already spent.
+    """
+    return CONTRACT.format(
+        seq_len=seq_len,
+        max_params=max_params,
+        max_fwd_ms=max_fwd_ms,
+        out_shape="(batch,)" if n_out == 1 else f"(batch,{n_out})",
+        out_words=(
+            "one scalar regression output per sequence"
+            if n_out == 1
+            else f"{n_out} regression outputs per sequence, one per condition "
+            "(do NOT squeeze to (batch,))"
+        ),
+    )
+
+
+_TASKS = {"k562": TASK, "yeast": TASK_YEAST}
+
+
+def task_text(task: str, D: int, *, seq_len: int = 200, n_out: int = 1) -> str:
+    """The TASK paragraph for ``task``. ``k562`` is byte-identical to what it always was."""
+    if task not in _TASKS:
+        raise ValueError(f"unknown task {task!r}; have {sorted(_TASKS)}")
+    if task == "k562":
+        return TASK.format(D=D)
+    target = (
+        "a single continuous expression value"
+        if n_out == 1
+        else f"measured expression in {n_out} growth conditions, one column each"
+    )
+    return TASK_YEAST.format(D=D, seq_len=seq_len, target=target)
 
 
 # Opt-in context. The unguided prompt above exists to answer "what does a proposer reach for
@@ -187,6 +248,8 @@ def build_arch_prompt(
     elites: int = 0,
     local_share: float = 0.0,
     cap_min: float = 0.0,
+    task: str = "k562",
+    n_out: int = 1,
 ) -> tuple[str, str]:
     """-> (system, user). `history` entries: {idea, layers, n_params, score, ok, reason}.
 
@@ -196,12 +259,23 @@ def build_arch_prompt(
     silently changed shape mid-run could not be compared with those.
     """
     sys_p = SYSTEM.format(n=n)
-    parts = [TASK.format(D=D)]
+    parts = [task_text(task, D, seq_len=seq_len, n_out=n_out)]
     tier = context or os.environ.get("AL_ARCH_CONTEXT", "none")
     if tier not in TIERS:
         raise ValueError(f"unknown context tier {tier!r}; have {sorted(TIERS)}")
+    # Every tier below ESSENTIALS states the HUMAN input standard (240 bp, 20 flank bases,
+    # +-10 shift) and the HUMAN eval panel. On yeast those sentences are false, and false in
+    # the one way the proposer cannot check. Refuse rather than silently brief it wrongly.
+    if task != "k562" and tier != "none":
+        raise ValueError(
+            f"context tier {tier!r} describes the human input standard (240 bp, 20 flank "
+            f"bases, +-10 shift) and the K562 eval sets, so it is wrong for task={task!r}. "
+            f"Use AL_ARCH_CONTEXT=none and pass task-specific text with --context_file."
+        )
     parts.extend(TIERS[tier])
-    parts.append(CONTRACT.format(seq_len=seq_len, max_params=max_params, max_fwd_ms=max_fwd_ms))
+    parts.append(
+        contract_text(seq_len=seq_len, max_params=max_params, max_fwd_ms=max_fwd_ms, n_out=n_out)
+    )
 
     tried = [h for h in history if h.get("ok")]
     failed = [h for h in history if not h.get("ok")]

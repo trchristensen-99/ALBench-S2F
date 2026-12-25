@@ -1,0 +1,74 @@
+PUBLISHED RESULTS ON THIS EXACT ORGANISM AND ASSAY (facts, not instructions).
+
+The sequences you are being asked to model are the Random Promoter DREAM Challenge 2022
+library. After that challenge closed, the organisers ran a retrospective that took the top
+three solutions apart and recombined them, and published the result as the "Prix Fixe"
+framework: Rafi, Nogina, Penzar, Lee, Weng, Kim et al., "A community effort to optimize
+sequence-based deep learning models of gene regulation", Nature Biotechnology 43:1005-1014
+(2025), doi:10.1038/s41587-024-02414-w; preprint bioRxiv 2023.04.26.538471. 28 teams
+submitted; the retrospective below is what it concluded.
+
+THE DECOMPOSITION. Prix Fixe splits a promoter model into four interchangeable modules with
+fixed interfaces, so blocks from different teams can be swapped:
+  - DataProcessor + Trainer: encoding, augmentation, loss, optimiser, schedule.
+  - First layers block: the initial convolution or k-mer encoding.
+  - Core layers block: the central architecture.
+  - Final layers block: narrows the latent space to the prediction (pooling / flatten / dense).
+Every block passes (batch, channels, seqLen).
+
+WHAT THE THREE WINNING SOLUTIONS USED.
+  Autosome.org -> DREAM-CNN. First: two parallel 1D convolutions, kernel sizes 9 and 15,
+    256 channels each, ReLU, dropout 0.2, outputs concatenated. Core: six EfficientNet-style
+    blocks, grouped convolution in place of depthwise, squeeze-and-excitation, channel-wise
+    concatenation for residuals, channel widths 256, 128, 128, 64, 64, 64, 64. Final:
+    pointwise convolution, channel-wise global average pooling, softmax.
+  BHI -> DREAM-RNN. The same first and final blocks. Core: a "sandwich" of convolution,
+    a bidirectional LSTM with 320 hidden units per direction (640 concatenated), then a
+    convolutional block.
+  Unlock_DNA -> DREAM-Attn. First: convolution with kernel size 7, BatchNorm, SiLU. Core:
+    the Proformer, a Macaron-style transformer encoder with a separable 1D convolution placed
+    after the first feed-forward layer and before multi-head attention. Same final block.
+
+THE SHARED TRAINER, which came from Autosome.org and which all three optimised models use:
+input is one-hot DNA plus an "is_singleton" channel (marking imprecise single-cell expression
+values) and an "is_reverse" strand channel, shape (batch, 6, 150). Both orientations are
+trained on and predictions are averaged over the two. Expression is predicted as a
+distribution over 18 bins (soft classification; the target is a normal with mean
+expression + 0.5 and variance 0.5) and the bin numbers are averaged back to a scalar; the
+loss is KL divergence. Optimiser AdamW, weight decay 0.01. Maximum learning rate 0.005,
+reduced to 0.001 for attention blocks because self-attention is sensitive to higher rates.
+OneCycle schedule with cosine annealing. Batch size 1,024, 80 epochs. Model selected by
+highest validation Pearson r.
+
+WHAT THE RECOMBINATION MEASURED. Of 81 possible module combinations, 45 were compatible and
+41 of those converged. The conclusion stated in the paper: "except for Autosome.org's
+DataProcessor and Trainer module, no other module component dominated the others", and the
+performance of the other components "appeared to depend on what other modules they were
+combined with". BHI's and Unlock_DNA's networks improved markedly when retrained under
+Autosome.org's trainer. The paper's summary of the whole exercise is that "the training
+strategies for NNs had as notable an impact on model performance as the network
+architectures themselves", and that predicting expression as a distribution rather than as a
+single value let the models capture more cis-regulation.
+
+CAPACITY. Original parameter counts: Autosome.org 1.9M, BHI 6.8M, Unlock_DNA 47.4M. Each
+recombined model reached equal or better performance than its original with a similar or
+smaller parameter count. Across the top teams the spread on the held-out test set was 17.6%
+in Pearson r-squared on native genomic sequences and 5% on random sequences (9.6% and 2.7%
+in Spearman rho) -- i.e. the teams separated much more on native sequence than on random.
+DREAM-Attn did not transfer to a 2,114 bp task: the attention block's memory requirement
+became too large.
+
+WHAT OF THIS IS AND IS NOT AVAILABLE TO YOU HERE, so that you do not spend a proposal on
+something the harness will not run:
+  - Architecture is entirely yours: first block, core, final block, and anything else.
+  - The TRAIN line lets you set optimizer, lr, weight_decay, batch_size, epochs, lr_schedule
+    and ema_decay, so the Autosome.org trainer's optimiser, weight decay, maximum learning
+    rate, one-cycle schedule, batch size and epoch count are all reachable from it.
+  - Reverse-complement augmentation and two-orientation averaging are already applied by the
+    harness. Do not re-implement them.
+  - The soft-classification target and the KL loss are NOT reachable: this harness trains a
+    regression head against continuous measured values and you cannot change the loss. The
+    single module the retrospective found dominant is therefore the one thing here that is
+    fixed, and a proposal that assumes a binned output will not run.
+  - Your input is 4 channels (ACGT), not 6. The is_singleton channel is derived from the
+    label and would leak; the is_reverse channel is handled outside your model.
