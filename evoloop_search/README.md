@@ -116,6 +116,16 @@ export ALBENCH_REPO="$ALB"
 export EVO_CORPUS="$ALB/outputs/yeast_corpus/pair_GluGly_d600000.npz"
 export EVO_VAL="$ALB/outputs/yeast_corpus/val_glugly20k.npz"
 
+# Both files must also come from the same LABEL SOURCE -- measured de Boer / DREAM values,
+# or the ye43 oracle's predictions. The pair above is measured on both sides, which is what
+# a yeast architecture search trains on by default (docs/YEAST_HANDOFF.md, start-here).
+# EVO_MIXED_LABEL_SOURCES=1 allows the one legitimate mix, an oracle-labelled pool against
+# the measured validation set, and stamps every artefact mixed(train=...,val=...).
+# EVO_LOSS_STANDARDIZE defaults to `auto`, the same as the architecture loop's
+# --loss_standardize, so the two loops differ in their ALGORITHM and not in their loss --
+# which is the one thing running a second loop is bought for. Set it to `off` only to match
+# a run from before 2026-12-24.
+
 # 5. Answer what is left, read the plan, confirm.
 evoloop setup yeast-arch
 evoloop plan  yeast-arch                 # read the warnings and the cost estimate

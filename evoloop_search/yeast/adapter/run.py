@@ -111,7 +111,18 @@ def main() -> int:
     # The corpus decides the condition count; a validation set that disagrees is refused by
     # name rather than reshaped, so an evoloop search cannot train on two conditions and
     # select on one.
-    va_s, va_y, v_meta = load_validation(val_path, train_seqs=tr_s, n_cols=c_meta["n_label_cols"])
+    # ... and it must come from the same label SOURCE: measured de Boer / DREAM values, or
+    # the ye43 oracle's predictions. Training on one and selecting on the other runs happily
+    # and reports a plausible number for a comparison nobody made. EVO_MIXED_LABEL_SOURCES=1
+    # allows the one legitimate mix (an oracle-labelled pool, which has no oracle-labelled
+    # validation set), and the stamp on every artefact then says so.
+    _mixed = os.environ.get("EVO_MIXED_LABEL_SOURCES", "") == "1"
+    va_s, va_y, v_meta = load_validation(
+        val_path,
+        train_seqs=tr_s,
+        n_cols=c_meta["n_label_cols"],
+        require_label_source=None if _mixed else c_meta["label_source"],
+    )
 
     panel_env = os.environ.get("EVO_PANEL", "")
     if panel_env.lower() == "none":
@@ -208,6 +219,11 @@ def main() -> int:
             corpus_meta=c_meta,
             val_meta=v_meta,
             channels=channels,
+            # The two loops exist to vary the search ALGORITHM and nothing else (§4.5). A
+            # loss that differs between them would be a second axis, silently, inside the
+            # one comparison the second loop is bought for -- so this takes the same default
+            # as the architecture loop and is overridable the same way.
+            loss_standardize=os.environ.get("EVO_LOSS_STANDARDIZE", "auto"),
             log=lambda s: print(s, flush=True),
             on_epoch=on_epoch,
         )
