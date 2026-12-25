@@ -42,6 +42,7 @@ from typing import Any, Callable
 import numpy as np
 
 from albench.core.contrast import contrast_metrics, format_contrast
+from albench.core.label_scaling import condition_weights
 from albench.yeast.encoding import onehot, reverse_complement
 from albench.yeast.standard import (
     CHANNELS,
@@ -195,10 +196,18 @@ def train_student(
     val_meta: dict,
     save_weights: bool = False,
     channels: int = CHANNELS,
+    loss_standardize: str = "auto",
     log=print,
     on_epoch: Callable[[int, float, float], Any] | None = None,
 ) -> dict:
     """Train one student; write ``{name}.npz`` and ``{name}_meta.json``; return the meta.
+
+    ``loss_standardize`` balances the loss across conditions: each output column is weighted
+    by 1/var of its own training column, with the weights rescaled to mean 1 so the loss
+    magnitude -- and hence the effective learning rate -- is unchanged
+    (``albench.core.label_scaling``). ``"auto"`` applies it to a multi-condition run and not
+    to a single-condition one, where the weight is exactly 1.0 and the arithmetic is
+    identical to what it always was.
 
     ``on_epoch(epoch_index, val_pearson, best_so_far)`` is called after every validation pass
     and may return ``"stop"`` to end training at the best epoch so far. It exists so an outer
@@ -260,6 +269,15 @@ def train_student(
     ytr_t = torch.from_numpy(ytr)
     xva = torch.from_numpy(Xva)
 
+    # Per-condition loss weights, measured on the TRAINING labels only. The two columns a
+    # two-condition yeast corpus carries have variances of about 17.2 and 18.1 while their
+    # DIFFERENCE -- the quantity the library is bought for -- has 7.77, so an MSE averaged
+    # over the columns spends itself on whichever level has the larger spread. None when
+    # there is nothing to balance, and then the loss below is exactly the old one.
+    cw = condition_weights(ytr, mode=loss_standardize, n_out=n_out)
+    cw_t = cw.torch_weights(dev)
+    log(f"{name}: {cw.describe()}")
+
     bs, epochs = recipe["batch"], recipe["epochs"]
     n_tr = len(train_seqs)
     steps_pe = max(1, -(-n_tr // bs))
@@ -310,7 +328,10 @@ def train_student(
             with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
                 pred = model(xb).float()
                 tgt = ytr_t[ib].to(dev, non_blocking=True)
-                loss = F.mse_loss(pred.reshape(tgt.shape), tgt)
+                if cw_t is None:
+                    loss = F.mse_loss(pred.reshape(tgt.shape), tgt)
+                else:
+                    loss = (((pred.reshape(tgt.shape) - tgt) ** 2) * cw_t).mean()
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -400,6 +421,16 @@ def train_student(
         "val_r_diff": None if contrast is None else contrast["r_diff"],
         "val_contrast_recovered": None if contrast is None else contrast["recovered"],
         "val_contrast": contrast,
+        # Which KIND of labels this student was trained and selected on. Measured de Boer /
+        # DREAM expression, or the ye43 oracle's predictions. Both are legitimate and they
+        # are not comparable with each other, so the artefact says which, at the top level
+        # where a reader and `ar195_verify` will find it rather than only inside `corpus`.
+        "label_source": corpus_meta.get("label_source"),
+        "corpus_label_id": corpus_meta.get("label_id"),
+        "val_label_source": val_meta.get("label_source"),
+        "val_label_id": val_meta.get("label_id"),
+        # Whether the loss was balanced across conditions, and with what weights.
+        "loss_standardization": cw.as_meta(),
         "pool": corpus_meta.get("path", ""),
         "corpus": corpus_meta,
         "val_cache": val_meta,
@@ -424,7 +455,13 @@ def train_student(
             "schedule": "OneCycleLR pct_start 0.3",
             "batch_size": bs,
             "epochs": epochs,
-            "loss": "mse",
+            "loss": (
+                "mse"
+                if not cw.applied
+                else "mse, per-condition weights "
+                + ", ".join(f"{w:.4f}" for w in cw.weights)
+                + " (1/var of the training column, mean 1)"
+            ),
             "precision": "fp16 autocast + GradScaler" if use_amp else "fp32",
             "grad_clip": 1.0,
             "augmentation": "reverse complement p .5 (no shift: see albench/yeast/standard.py)",

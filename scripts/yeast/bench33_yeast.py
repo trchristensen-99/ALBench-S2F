@@ -24,6 +24,7 @@ assets, so a missing one reports how to obtain itself.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from pathlib import Path
@@ -31,11 +32,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from albench.paths import resolve  # noqa: E402
 from albench.yeast.data import (  # noqa: E402
+    DEFAULT_CORPUS_FAMILY,
     PANEL_CLASSES,
     PANEL_CONDITION,
     PANEL_CONDITION_COLUMN,
+    default_corpus,
     load_corpus,
     load_eval_panel,
     load_validation,
@@ -47,8 +49,9 @@ log = logging.getLogger("bench33_yeast")
 
 #: The default corpus family. Two-condition glucose/glycerol, because that is the setting the
 #: real experiments run in -- a single-condition default optimises students that cannot be
-#: selected on the contrast objective at all.
-DEFAULT_FAMILY = "pair_GluGly"
+#: selected on the contrast objective at all. Defined in albench/yeast/data.py so the student
+#: harness and the architecture search cannot drift apart about what "the default" is.
+DEFAULT_FAMILY = DEFAULT_CORPUS_FAMILY
 
 
 def main() -> int:
@@ -84,15 +87,36 @@ def main() -> int:
     ap.add_argument("--out-root", default=str(REPO / "outputs/yeast_bench"))
     ap.add_argument("--channels", type=int, default=4, choices=[4, 6])
     ap.add_argument("--save-weights", action="store_true")
+    ap.add_argument(
+        "--label-source",
+        default=None,
+        choices=["measured", "oracle"],
+        help="which kind of labels this student may train on. Default: whatever the corpus "
+        "carries, with the validation set required to match it. Pass one to assert it, and "
+        "a corpus of the other kind is refused by name.",
+    )
+    ap.add_argument(
+        "--standardize-loss",
+        default="auto",
+        choices=["auto", "on", "off"],
+        help="balance the loss across conditions, weighting each by 1/var of its training "
+        "column (weights rescaled to mean 1, so the loss magnitude is unchanged). auto: on "
+        "for a two-condition corpus, off for a single-condition one.",
+    )
     a = ap.parse_args()
 
-    corpus_path = (
-        Path(a.corpus) if a.corpus else Path(resolve("yeast_corpus")) / f"{a.family}_d{a.D}.npz"
-    )
-    tr_s, tr_y, c_meta = load_corpus(corpus_path, a.D)
+    corpus_path = Path(a.corpus) if a.corpus else default_corpus(a.D, a.family)
+    tr_s, tr_y, c_meta = load_corpus(corpus_path, a.D, require_label_source=a.label_source)
     # The corpus decides how many conditions there are; the validation set agrees with it or
-    # is refused by name. Nothing here reshapes one into the other.
-    va_s, va_y, v_meta = load_validation(a.val, train_seqs=tr_s, n_cols=c_meta["n_label_cols"])
+    # is refused by name. Nothing here reshapes one into the other. It must also come from
+    # the same label SOURCE: selecting on oracle predictions a student trained on
+    # measurements (or the reverse) is a comparison nobody made, and both halves look fine.
+    va_s, va_y, v_meta = load_validation(
+        a.val,
+        train_seqs=tr_s,
+        n_cols=c_meta["n_label_cols"],
+        require_label_source=c_meta["label_source"],
+    )
     panel = load_eval_panel(
         a.panel, classes=tuple(a.classes.split(",")), max_per_class=a.max_per_class or None
     )
@@ -109,11 +133,28 @@ def main() -> int:
 
     tag = Path(corpus_path).stem.split("_d")[0]
     out = Path(a.out_root) / f"yeast_{a.arch}_{a.cfg}_{a.D // 1000}k_{tag}"
+    if a.standardize_loss != "auto":
+        # A directory holds one experiment. Two students with the same name, the same
+        # corpus and different losses are not a seed pair, and the A/B that measured this
+        # would have overwritten half of itself.
+        out = Path(f"{out}_std{a.standardize_loss}")
+    _mixed = [
+        (p.name, j.get("label_source"), (j.get("loss_standardization") or {}).get("applied"))
+        for p in sorted(out.glob("*_meta.json"))
+        for j in [json.loads(p.read_text())]
+        if j.get("label_source") not in (None, c_meta["label_source"])
+    ]
+    if _mixed:
+        raise SystemExit(
+            f"{out} already holds students trained on {_mixed[0][1]!r} labels and this run "
+            f"would add {c_meta['label_source']!r} ones. Use a different --out-root."
+        )
     save_labels(out, va_y, panel)
     log.info(
-        "corpus=%s (%s) D=%d cols=%d (%s) val=%s n=%d cols=%d panel=%s",
+        "corpus=%s (%s, %s labels) D=%d cols=%d (%s) val=%s n=%d cols=%d panel=%s",
         corpus_path.name,
         c_meta["label_id"],
+        c_meta["label_source"],
         len(tr_s),
         c_meta["n_label_cols"],
         ", ".join(c_meta["conditions"]),
@@ -153,6 +194,7 @@ def main() -> int:
             val_meta=v_meta,
             save_weights=a.save_weights,
             channels=a.channels,
+            loss_standardize=a.standardize_loss,
             log=log.info,
         )
     log.info("DONE %s", out)

@@ -25,22 +25,29 @@ import numpy as np
 from albench.paths import resolve
 from albench.yeast.standard import (
     CONDITIONS,
+    LABEL_SOURCES,
     PANEL_CONDITION,
     PANEL_CONDITION_COLUMN,
     YEAST_LABEL_IDS,
     YEAST_LABEL_PROVENANCE,
     YEAST_SUPERSEDED_LABEL_IDS,
+    label_source,
 )
 
 __all__ = [
+    "DEFAULT_CORPUS_FAMILY",
+    "LABEL_SOURCES",
     "PANEL_CLASSES",
     "PANEL_CONDITION",
     "PANEL_CONDITION_COLUMN",
     "PANEL_ROLES",
     "PANEL_ROLE_OF",
+    "YeastLabelSourceError",
     "YeastLabelSpaceError",
     "check_label_stamp",
+    "default_corpus",
     "default_val_cache",
+    "label_source",
     "load_corpus",
     "load_eval_panel",
     "load_validation",
@@ -50,6 +57,18 @@ __all__ = [
 
 class YeastLabelSpaceError(RuntimeError):
     """A corpus/validation/eval file whose labels are not the yeast label space."""
+
+
+class YeastLabelSourceError(YeastLabelSpaceError):
+    """Measured labels and oracle labels in one run, or not the source the run asked for.
+
+    A subclass, so anything that already catches the label-space error catches this too.
+    The two sources are both legitimate -- the architecture search trains on the de Boer
+    MEASUREMENTS, the in-silico reservoir experiments necessarily train on ORACLE labels
+    because a generated sequence has no measurement -- and that is exactly why they must
+    not be mixed inside one run, or silently swapped between two runs that are then
+    compared. See ``albench.yeast.standard.ARCH_SEARCH_LABEL_SOURCE``.
+    """
 
 
 def _stamp(z) -> str:
@@ -119,7 +138,41 @@ def default_val_cache(n_cols: int) -> Path:
     )
 
 
-def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.ndarray, dict]:
+#: The default corpus family inside the ``yeast_corpus`` asset. Two measured label columns
+#: (glucose, glycerol), because that is the setting the real experiments run in and the only
+#: one on which the contrast objective exists at all. Shared by the student harness CLI and
+#: by the architecture search so the two cannot drift apart.
+DEFAULT_CORPUS_FAMILY = "pair_GluGly"
+
+
+def default_corpus(D: int, family: str = DEFAULT_CORPUS_FAMILY) -> Path:
+    """The built corpus file for ``family`` at size ``D``, inside the ``yeast_corpus`` asset.
+
+    The corpora are nested per family (``{family}_d{D}.npz``), so this is a lookup and not a
+    build. A missing file reports how to obtain the asset, as every other path here does.
+    """
+    p = Path(resolve("yeast_corpus")) / f"{family}_d{D}.npz"
+    if not p.exists():
+        avail = sorted(q.name for q in p.parent.glob(f"{family}_d*.npz"))
+        raise FileNotFoundError(
+            f"{p} does not exist. Built sizes of family {family!r}: "
+            f"{', '.join(avail) if avail else '(none)'}. Build them with "
+            f"`python scripts/yeast/build_yeast_corpus.py --what "
+            f"{'pair' if family.startswith('pair') else 'pool'}`."
+        )
+    return p
+
+
+def _source_or_raise(stamp: str, path) -> str:
+    try:
+        return label_source(stamp)
+    except KeyError as exc:
+        raise YeastLabelSourceError(f"{path}: {exc.args[0]}") from None
+
+
+def load_corpus(
+    path: str | Path, D: int | None = None, require_label_source: str | None = None
+) -> tuple[list[str], np.ndarray, dict]:
     """Load a yeast corpus (training pool).
 
     ``D`` takes the first ``D`` rows. Corpora are built nested -- every size is a prefix of
@@ -130,10 +183,29 @@ def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.n
     (N, 2) for the glucose/glycerol pair. ``meta["n_label_cols"]`` is what every caller
     should agree with, rather than assuming one column, because a run whose training labels
     and validation labels disagree on that is the failure this package exists to stop.
+
+    ``require_label_source`` is ``"measured"`` or ``"oracle"`` and refuses a corpus of the
+    other kind by name. The architecture search asks for ``"measured"``, because a model
+    shape found against real de Boer expression transfers to the oracle landscape and,
+    unlike an oracle-labelled corpus, exists in two conditions at all. The in-silico
+    reservoir experiments ask for ``"oracle"``, because a generated sequence has no
+    measurement. Both are legitimate and neither is comparable with the other, which is why
+    the run says which it asked for instead of inferring it afterwards from a filename.
     """
     p = Path(path)
     z = np.load(p, allow_pickle=True)
     stamp = check_label_stamp(z, p)
+    src = _source_or_raise(stamp, p)
+    if require_label_source is not None and src != require_label_source:
+        raise YeastLabelSourceError(
+            f"{p} is stamped {stamp!r}, whose labels are {src.upper()}, but this run asked "
+            f"for {require_label_source.upper()} labels. The two are not comparable: a "
+            f"measured corpus carries the experiment's noise and exists only for sequences "
+            f"somebody assayed, an oracle corpus carries the oracle's error and exists for "
+            f"anything that can be generated. Pass --label_source {src} to run on this "
+            f"corpus and have the artefacts say so, or point the run at a corpus of the "
+            f"kind it asked for."
+        )
     task = str(z["task"]) if "task" in z.files else "UNKNOWN"
     if task != "yeast":
         raise YeastLabelSpaceError(f"{p} is stamped task={task!r}, not 'yeast'")
@@ -153,6 +225,7 @@ def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.n
     meta = {
         "path": str(p),
         "label_id": stamp,
+        "label_source": src,
         "label_provenance": YEAST_LABEL_PROVENANCE.get(stamp, ""),
         "n": len(seqs),
         "n_label_cols": cols,
@@ -162,7 +235,12 @@ def load_corpus(path: str | Path, D: int | None = None) -> tuple[list[str], np.n
     return seqs, y, meta
 
 
-def load_validation(path: str | Path | None = None, train_seqs=None, n_cols: int | None = None):
+def load_validation(
+    path: str | Path | None = None,
+    train_seqs=None,
+    n_cols: int | None = None,
+    require_label_source: str | None = None,
+):
     """Load the yeast validation set, and refuse one that does not match the training pool.
 
     Two things are checked, and both of them have already cost this project a week of
@@ -179,6 +257,13 @@ def load_validation(path: str | Path | None = None, train_seqs=None, n_cols: int
     both files named -- and the two yeast validation sets are told apart by their column
     count, not by their filename, so a renamed copy cannot defeat it.
 
+    *Label source.* ``require_label_source`` is the training corpus's own source
+    (``"measured"`` or ``"oracle"``). A student trained on de Boer measurements and
+    early-stopped against oracle predictions -- or the reverse -- is selected on a label
+    space it was not trained on, and nothing in the numbers says so: both are yeast, both
+    are the right shape, both look fine. Callers pass the corpus's source so the two cannot
+    be mixed inside one run.
+
     With no ``path``, the validation set is the one that matches ``n_cols``
     (:func:`default_val_cache`), which for the study's default two-condition corpus is the
     glucose/glycerol validation set.
@@ -186,6 +271,16 @@ def load_validation(path: str | Path | None = None, train_seqs=None, n_cols: int
     p = Path(path) if path else default_val_cache(n_cols if n_cols is not None else 1)
     z = np.load(p, allow_pickle=True)
     stamp = check_label_stamp(z, p)
+    src = _source_or_raise(stamp, p)
+    if require_label_source is not None and src != require_label_source:
+        raise YeastLabelSourceError(
+            f"the training corpus carries {require_label_source.upper()} labels but {p} is "
+            f"stamped {stamp!r}, whose labels are {src.upper()}. A student cannot be selected "
+            f"on a label space it was not trained on: the run would early-stop and rank "
+            f"designs against a different experiment's numbers and report a plausible value "
+            f"for a comparison nobody made. Use a validation set from the same label source, "
+            f"or train on a corpus from this one."
+        )
     seqs = [str(s) for s in z["sequences"]]
     y = np.asarray(z["oracle_labels"], np.float32)
     if y.ndim == 2 and y.shape[1] == 1:
@@ -216,6 +311,7 @@ def load_validation(path: str | Path | None = None, train_seqs=None, n_cols: int
         {
             "path": str(p),
             "label_id": stamp,
+            "label_source": src,
             "label_provenance": YEAST_LABEL_PROVENANCE.get(stamp, ""),
             "n": len(seqs),
             "n_label_cols": cols,

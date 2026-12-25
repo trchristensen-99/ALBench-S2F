@@ -12,6 +12,7 @@ Writes the same val_pred/test_pred_* npz + meta -> comparable to the HP-menu gri
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import random
@@ -407,6 +408,7 @@ def train_one(
     log=print,
     ckpt_dir=None,
     on_epoch=None,
+    col_weights=None,
 ):
     """Train one design; optionally checkpoint every epoch so the run survives being ended.
 
@@ -420,6 +422,14 @@ def train_one(
     was produced by it. With them, a design can ask for a short time limit -- which starts
     sooner on a busy cluster, survives preemption on a nice queue, and lets a search give
     GPUs back without losing the work already done.
+
+    ``col_weights`` is a per-condition weight vector for a multi-condition run
+    (``albench.core.label_scaling``). Without it the loss is the plain mean squared error
+    over every output, which is dominated by whichever condition has the largest spread and
+    therefore under-weights the DIFFERENCE between them -- the quantity a two-condition
+    library is bought for. The weights average to 1, so the loss keeps its magnitude and
+    only the balance between conditions changes; with one output they are all 1.0 and this
+    function takes the identical, unweighted path it always did.
     """
     import torch
     from torch.utils.data import DataLoader, TensorDataset
@@ -449,7 +459,22 @@ def train_one(
     else:
         sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, factor=0.5, patience=3)
         per_step = False
-    lossf = torch.nn.MSELoss()
+    # Per-condition weighting, or exactly the unweighted MSE when there is nothing to
+    # balance. `_cw` is None whenever the weights are absent or uniform, and every
+    # arithmetic path below then reduces to the one that produced every existing number.
+    _cw = None
+    if col_weights is not None:
+        _w = torch.as_tensor(np.asarray(col_weights, np.float32), device=dev)
+        if _w.numel() > 1 and not bool(torch.allclose(_w, torch.ones_like(_w))):
+            _cw = _w
+
+    if _cw is None:
+        lossf = torch.nn.MSELoss()
+    else:
+
+        def lossf(p, t):
+            return (((p - t) ** 2) * _cw).mean()
+
     # Precision is set by the harness for every model alike (env AL_PRECISION); a proposal cannot opt in or out, so no model gets a private speed-up.
     prec = os.environ.get("AL_PRECISION", "fp32").lower()
     amp_on = prec in ("fp16", "bf16") and dev.type == "cuda"
@@ -460,6 +485,14 @@ def train_one(
         torch.backends.cudnn.allow_tf32 = True
     Xva_t = torch.from_numpy(Xva).to(dev)
     yva_t = torch.from_numpy(yva).to(dev)
+
+    def _vmse(v):
+        # The number best-epoch selection is on. It uses the SAME weighting as the loss:
+        # training on one objective and picking the epoch on another is how a run ends up
+        # reporting the best epoch of a thing it was not optimising.
+        se = (v - yva_t) ** 2
+        return float((se * _cw).mean() if _cw is not None else se.mean())
+
     best, best_state, bad = np.inf, None, 0
     _nf_run = _nf_total = 0
     # Why the epoch loop ended. Six of eight architectures in one cell reached 5-112 of a
@@ -576,7 +609,7 @@ def train_one(
                     for i in range(0, len(Xva_t), 512)
                 ]
             ).float()
-            vmse = float(((vp - yva_t) ** 2).mean())
+            vmse = _vmse(vp)
         if not per_step:
             sched.step(vmse) if tc["lr_schedule"] == "plateau" else sched.step()
         if vmse < best - 1e-4:
@@ -662,11 +695,17 @@ def train_one(
                     for i in range(0, len(Xva_t), 512)
                 ]
             ).float()
-        best = float(((vp - yva_t) ** 2).mean())
+        best = _vmse(vp)
     if ema is not None:
         extra["ema_decay"] = ema_decay
     if _nf_total:
         extra["nonfinite_skipped"] = _nf_total
+    if _cw is not None:
+        # best_val_mse is then the WEIGHTED mean squared error, not the plain one, so a
+        # reader comparing it with a run that had no weighting has to know. Saying so in the
+        # artefact is cheaper than a footnote nobody reads.
+        extra["loss_col_weights"] = [float(x) for x in _cw.detach().cpu().numpy()]
+        extra["val_mse_is_weighted"] = True
     return (
         model,
         {
@@ -1012,7 +1051,17 @@ def _record_failure(out_dir, proposal: dict, reason: str, **extra) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--reservoir_cache", required=True)
+    # Not required any more, and required_by task below. A --task yeast run with no corpus
+    # takes the study's default: the two-condition glucose/glycerol corpus at --D, with
+    # MEASURED de Boer labels. The human path still demands one, because it has no single
+    # default pool to fall back on.
+    ap.add_argument(
+        "--reservoir_cache",
+        default=None,
+        help="the training pool. Required for --task k562. For --task yeast the default is "
+        "the measured two-condition corpus at --D inside the yeast_corpus asset "
+        "(pair_GluGly_d{D}.npz).",
+    )
     ap.add_argument("--D", type=int, default=30000)
     ap.add_argument("--out_dir", required=True)
     ap.add_argument("--rounds", type=int, default=12)
@@ -1052,6 +1101,36 @@ def main():
         default=None,
         help="number of conditions predicted at once. Default: whatever the pool has "
         "(1 for a single-condition corpus, 2 for the glucose/glycerol pair).",
+    )
+    # WHICH KIND OF LABEL the search trains on. Yeast only, because yeast is where the two
+    # kinds both exist: the de Boer glucose/glycerol MEASUREMENTS and the ye43 oracle's
+    # predictions. The default is `measured`, and that is a decision rather than a
+    # convenience -- see albench/yeast/standard.ARCH_SEARCH_LABEL_SOURCE. An oracle-labelled
+    # search is still supported and says so in every artefact it writes.
+    ap.add_argument(
+        "--label_source",
+        default=None,
+        choices=["measured", "oracle"],
+        help="yeast only: which kind of labels the search may train on. Default 'measured' "
+        "(real de Boer / DREAM expression values). 'oracle' runs on an oracle-labelled pool "
+        "instead. The corpus's stamp must agree, the validation set must come from the same "
+        "source, and both are written into every model's meta so the two cannot be mixed or "
+        "compared by accident.",
+    )
+    # Whether the loss is balanced across conditions. 'auto' = balance a multi-condition
+    # run, leave a single-condition run exactly as it was, which is why this cannot move a
+    # human number. See albench/core/label_scaling.py for the arithmetic and for why the
+    # weights are relative (mean 1) rather than a z-score of the targets.
+    ap.add_argument(
+        "--loss_standardize",
+        default="auto",
+        choices=["auto", "on", "off"],
+        help="balance the training loss across conditions by weighting each one by 1/var of "
+        "its training column (weights rescaled to mean 1, so the loss magnitude and hence "
+        "the effective learning rate are unchanged). auto: on for a multi-condition run, off "
+        "for a single-condition one (the default, and a no-op for every existing run). "
+        "A run's choice is stamped in each model's meta and in the out_dir, and a resumed "
+        "run that disagrees with the models already there is refused.",
     )
     ap.add_argument(
         "--requeue",
@@ -1242,17 +1321,33 @@ def main():
     # crash and no warning. Selection would still have been correct (it is on validation), so
     # the run would have looked fine and every reported number would have been nonsense.
     yeast = args.task == "yeast"
+    if not yeast and not args.reservoir_cache:
+        raise SystemExit(
+            "--reservoir_cache is required for --task k562: the human path has no single "
+            "default pool. (A --task yeast run may omit it and take the measured "
+            "two-condition corpus at --D.)"
+        )
+    if not yeast and args.label_source:
+        raise SystemExit(
+            "--label_source is a yeast flag. The human path has one label space, the "
+            "oracle_v3 predictions, and load_chr_train_pool already refuses anything else."
+        )
     if yeast:
         from albench.yeast.data import (
+            default_corpus,
             default_val_cache,
             load_corpus,
             load_eval_panel,
             load_validation,
         )
         from albench.yeast.encoding import onehot as yeast_onehot
+        from albench.yeast.standard import (
+            ARCH_SEARCH_LABEL_SOURCE,
+            PANEL_CONDITION,
+            PANEL_CONDITION_COLUMN,
+        )
         from albench.yeast.standard import CHANNELS as Y_CH
         from albench.yeast.standard import INPUT_LEN as Y_LEN
-        from albench.yeast.standard import PANEL_CONDITION, PANEL_CONDITION_COLUMN
 
         if args.flank_ctx >= 0 or args.shift_max >= 0:
             raise SystemExit(
@@ -1266,7 +1361,23 @@ def main():
         # column actually scored have to be the same thing, or the artefact lies about
         # itself. Human: K562 is column 0 by the loader's own convention.
         panel_col = PANEL_CONDITION_COLUMN
-        tr_s, tr_y, _cm = load_corpus(args.reservoir_cache, args.D)
+        # THE SEARCH TRAINS ON REAL EXPERIMENTAL LABELS BY DEFAULT. A model shape found
+        # against measured de Boer expression transfers to the oracle-labelled landscape
+        # with small but tolerable variance, and waiting for oracle labelling before
+        # searching is not worth the delay. It also removes a blocker outright: the ye43
+        # oracle predicts ONE condition, so an oracle-labelled yeast search cannot be run on
+        # the contrast objective at all, while the measured glucose/glycerol pair can.
+        # In-silico experiments still use oracle labels -- a generated sequence has no
+        # measurement -- so the two are not like-for-like, and that is what the stamp below
+        # is for. albench/yeast/standard.ARCH_SEARCH_LABEL_SOURCE.
+        if not args.label_source:
+            args.label_source = ARCH_SEARCH_LABEL_SOURCE
+        if not args.reservoir_cache:
+            args.reservoir_cache = str(default_corpus(args.D))
+            print(f"  --reservoir_cache not given; using {args.reservoir_cache}", flush=True)
+        tr_s, tr_y, _cm = load_corpus(
+            args.reservoir_cache, args.D, require_label_source=args.label_source
+        )
         # The corpus decides how many conditions there are, and the validation set follows
         # it. With no --val_cache this never reaches for the human chr19/21/X default: it
         # resolves the yeast validation asset with the matching column count, which for the
@@ -1277,14 +1388,37 @@ def main():
             args.val_cache = str(default_val_cache(_cm["n_label_cols"]))
             print(f"  --val_cache not given; using {args.val_cache}", flush=True)
         va_s, va_y, _vc = load_validation(
-            args.val_cache, train_seqs=tr_s, n_cols=_cm["n_label_cols"]
+            args.val_cache,
+            train_seqs=tr_s,
+            n_cols=_cm["n_label_cols"],
+            require_label_source=_cm["label_source"],
         )
         print(
-            f"  task=yeast corpus={_cm['path']} labels={_cm['label_id']} n={_cm['n']:,} "
+            f"  task=yeast corpus={_cm['path']} labels={_cm['label_id']} "
+            f"({_cm['label_source']}) n={_cm['n']:,} "
             f"cols={_cm['n_label_cols']} ({', '.join(_cm['conditions'])}) "
-            f"val={_vc['path']} n={_vc['n']:,} cols={_vc['n_label_cols']}",
+            f"val={_vc['path']} labels={_vc['label_id']} ({_vc['label_source']}) "
+            f"n={_vc['n']:,} cols={_vc['n_label_cols']}",
             flush=True,
         )
+        # One run, one label source, written down where a resumed or extended run has to
+        # agree with it. Models in one out_dir are ranked against each other; half of them
+        # trained on measurements and half on oracle predictions is a leaderboard of two
+        # different experiments, and nothing in the per-model numbers would say so.
+        _ls_file = Path(args.out_dir) / "label_source.json"
+        _ls_now = {"label_source": _cm["label_source"], "corpus_label_id": _cm["label_id"]}
+        if _ls_file.exists():
+            _ls_was = json.loads(_ls_file.read_text())
+            if _ls_was.get("label_source") != _ls_now["label_source"]:
+                raise SystemExit(
+                    f"{args.out_dir} already holds models trained on "
+                    f"{_ls_was.get('label_source')!r} labels ({_ls_was.get('corpus_label_id')}) "
+                    f"and this run would add {_ls_now['label_source']!r} ones "
+                    f"({_ls_now['corpus_label_id']}). The two are not comparable and the "
+                    f"leaderboard ranks them against each other. Use a fresh --out_dir."
+                )
+        else:
+            _atomic_write_text(_ls_file, json.dumps(_ls_now, indent=2))
         if _cm["n_label_cols"] > 1:
             print(
                 f"  two-condition run: the DREAM eval panel is measured in {PANEL_CONDITION} "
@@ -1446,6 +1580,28 @@ def main():
             f"{_vcols}. A model cannot be selected on conditions it was not trained on; "
             f"re-label the validation set with scripts/label_pool_multicell.py."
         )
+    # Per-condition loss weights. var(glucose)=17.2 and var(glycerol)=18.1 against
+    # var(diff)=7.77: an MSE averaged over output columns is dominated by whichever level
+    # has the larger spread and under-weights the difference, which is the quantity the
+    # library is bought for. The weights average to 1 (no learning-rate confound) and are
+    # exactly 1.0 for a single-output run, so nothing on the human path moves.
+    from albench.core.label_scaling import condition_weights
+
+    cw = condition_weights(ytr, mode=args.loss_standardize, n_out=n_out)
+    print("  " + cw.describe(), flush=True)
+    _sp = Path(args.out_dir) / "loss_standardize.json"
+    if _sp.exists():
+        _was = json.loads(_sp.read_text())
+        if bool(_was.get("applied")) != cw.applied:
+            raise SystemExit(
+                f"{args.out_dir} already holds models trained with "
+                f"loss standardisation {'ON' if _was.get('applied') else 'OFF'} and this run "
+                f"would add models trained with it "
+                f"{'ON' if cw.applied else 'OFF'}. They are optimising different objectives "
+                f"and the leaderboard ranks them against each other; use a fresh --out_dir."
+            )
+    else:
+        _atomic_write_text(_sp, json.dumps(cw.as_meta(), indent=2))
     Xte = _enc(te_s)
     Xsets = {k: _enc(v[0]) for k, v in tests.items()}
     labels = {"val_labels": yva, "test_oracle": te_oracle, "test_true": te_true}
@@ -1491,7 +1647,11 @@ def main():
                 te_oracle=te_oracle,
                 gpu=gpu,
                 cap_min=cap_min,
-                train_one=train_one,
+                # Bound, not passed through: the agent loop calls train_one itself and would
+                # otherwise train with the unweighted loss while the default loop trained
+                # with the weighted one, which is the kind of difference that is invisible
+                # in the artefacts and fatal in a comparison.
+                train_one=functools.partial(train_one, col_weights=cw.weights),
                 sample_train=sample_train,
                 predict_rc=predict_rc,
                 wrap_model=_wrap,
@@ -1695,6 +1855,7 @@ def main():
                         on_epoch=(lambda _ep, _v, _b: "pause" if _pause_now["flag"] else None)
                         if args.requeue
                         else None,
+                        col_weights=cw.weights,
                     )
             except Exception as e:
                 history.append(
@@ -1858,7 +2019,21 @@ def main():
                 # ranked correctly and scaled wrongly) so the number can be audited.
                 "val_contrast_recovered": None if vcontrast is None else vcontrast["recovered"],
                 "val_contrast": vcontrast,
+                # Which KIND of label this model was trained and selected on, from the files
+                # themselves rather than from the launcher. A yeast architecture search runs
+                # on the measured de Boer values by default; the in-silico reservoir work
+                # necessarily runs on oracle predictions, because a generated sequence has no
+                # measurement. Both are legitimate, neither is comparable with the other, and
+                # this is the field that says which one a number came from.
+                "label_source": _cm.get("label_source") if yeast else "oracle",
+                "corpus_label_id": _cm.get("label_id") if yeast else "oracle_v3",
+                "val_label_id": _vc.get("label_id") if yeast else None,
+                # Whether the loss was balanced across conditions, and with what. Without it
+                # the two halves of the A/B that measured this are indistinguishable in the
+                # artefacts, and `val_mse` below means two different things.
+                "loss_standardization": cw.as_meta(),
                 "val_mse": info.get("best_val_mse"),
+                "val_mse_is_weighted": bool(info.get("val_mse_is_weighted", False)),
                 # Truncation, stated rather than inferred, in the shared vocabulary
                 # (albench/core/run_status.py): epochs_trained, epochs_requested,
                 # time_cap_s, train_time_sec, stop_reason, truncated_by_time, cap_hit,

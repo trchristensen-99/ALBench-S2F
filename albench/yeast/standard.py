@@ -150,8 +150,61 @@ YEAST_LABEL_PROVENANCE: dict[str, str] = {
 #: Stamps whose labels are MEASURED rather than predicted by a model. A corpus from one of
 #: these needs no oracle and carries no oracle's error.
 YEAST_MEASURED_LABEL_IDS = frozenset({"dream_measured", "deboer_measured"})
+#: Stamps whose labels are an ORACLE's predictions. The complement of the above within
+#: ``YEAST_LABEL_IDS``; written out rather than derived so that adding a stamp without
+#: classifying it is an error (``label_source`` below) instead of a silent default.
+YEAST_ORACLE_LABEL_IDS = frozenset({"yeast_dream_rnn_ye43_10fold", "dream_rnn_ye43"})
 #: Stamps that carry two condition columns.
 YEAST_TWO_CONDITION_LABEL_IDS = frozenset({"deboer_measured"})
+
+#: The two label SOURCES, as one vocabulary. This is the same stamp vocabulary above, read
+#: one level up: every stamp is either a measurement or an oracle's opinion, and that is the
+#: distinction a run has to declare and must not mix.
+LABEL_SOURCES: tuple[str, ...] = ("measured", "oracle")
+
+#: What an ARCHITECTURE SEARCH trains on by default, and why it is the measurement.
+#:
+#: The search looks for model shapes, and a shape found against real experimental labels
+#: transfers to the oracle-labelled landscape with small but tolerable variance -- small
+#: enough that waiting for oracle labelling before searching is not worth the delay. There
+#: is also a blocker it removes outright: a GENERATED yeast reservoir cannot be labelled in
+#: two conditions at all, because the only competent yeast oracle (ye43 DREAM-RNN) predicts
+#: one, so an oracle-labelled search cannot be run on the contrast objective the study is
+#: for. The de Boer glucose/glycerol measurements can, today.
+#:
+#: What this does NOT change: the in-silico experiments -- the reservoir x acquisition
+#: comparison, the scaling ladder, anything that needs a label for a sequence nobody
+#: measured -- still use ORACLE labels, because a generated sequence has no measurement.
+#: So a search result and an in-silico result are not a like-for-like comparison, and the
+#: `label_source` stamp on every artefact is how a later reader can tell which is which.
+ARCH_SEARCH_LABEL_SOURCE = "measured"
+
+#: stamp -> which of LABEL_SOURCES it is.
+YEAST_LABEL_SOURCE_OF: dict[str, str] = {
+    **{s: "measured" for s in YEAST_MEASURED_LABEL_IDS},
+    **{s: "oracle" for s in YEAST_ORACLE_LABEL_IDS},
+}
+
+
+def label_source(stamp: str) -> str:
+    """``"measured"`` or ``"oracle"`` for a current yeast label stamp.
+
+    Raises on a stamp that is not classified, rather than guessing. A new label stamp has to
+    be put on one side of this line deliberately: the whole point of the distinction is that
+    a run states which kind of label it trained on, and a stamp that quietly defaulted to
+    one side would make that statement untrue in exactly the case nobody checked.
+    """
+    try:
+        return YEAST_LABEL_SOURCE_OF[str(stamp)]
+    except KeyError:
+        raise KeyError(
+            f"yeast label stamp {stamp!r} is not classified as measured or oracle. Add it to "
+            f"YEAST_MEASURED_LABEL_IDS or YEAST_ORACLE_LABEL_IDS in albench/yeast/standard.py "
+            f"-- a run declares which label source it trained on, and an unclassified stamp "
+            f"would make that declaration a guess."
+        ) from None
+
+
 #: Stamps that are yeast but must not be used for new work.
 YEAST_SUPERSEDED_LABEL_IDS = frozenset(
     {
