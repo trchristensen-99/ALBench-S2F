@@ -74,6 +74,19 @@ export AL_ONECYCLE_FULL=1
 # AL_ARCH_CONTEXT's tiers describe the HUMAN input standard; propose.py now refuses them on a
 # yeast run, and it is pinned to none here so that refusal is never the thing being tested.
 export AL_ARCH_CONTEXT=none
+# THE YEAST STANDARD, SET HERE BECAUSE THE PIN CANNOT BE MOVED. albench/yeast/standard.py
+# says SHIFT_MAX is 0 and says why: the 150 bp DREAM window has no flank to slide over, so a
+# shift pads with ZEROS, and the variable region sits at a fixed distance from the TATA box --
+# sliding it is a different construct, not an augmentation. The snapshot's trainer reads
+# AL_SHIFT_MAX with a default of 10 and only sets it inside `if args.wide:`, which a yeast run
+# (flank_ctx = shift_max = -1) never enters, so the first y230 submission trained its models
+# with +-10 bases of zero padding and no artefact said so. The repo fix (2026-12-24,
+# harness_standard.harness_shift_max + a trainer that refuses to guess) is NOT pulled in here:
+# the pin exists so the yeast label source and loss cannot move between cell 1 and cell 18,
+# and this one export makes the pinned code do the right thing with the pin untouched. It is
+# also stamped, because the snapshot's harness tuple already carries AL_SHIFT_MAX -- it was
+# only ever absent because nothing set it.
+export AL_SHIFT_MAX=0
 PY="$REPO/.venv/bin/python"
 
 command -v claude >/dev/null || { echo "y230: claude CLI not on PATH"; exit 1; }
@@ -90,6 +103,13 @@ sleep $(( (JOB - 1) * 90 ))
 
 ncells=0
 fail=0
+# !! THIS SCRIPT HAS A KNOWN BUG. It is kept unfixed because it is the record of what wave 1
+# !! actually ran; do NOT copy it. The fixed version is scratchpad/dec26/y230_wave2.sbatch.
+# !! The bug: this loop is fed the manifest on STDIN (see the redirect on `done`), and the
+# !! trainer called below inherits that stdin and reads it to EOF. The first matching cell of
+# !! each array task therefore consumed every remaining manifest line, the loop saw EOF, and
+# !! each task ran ONE cell and exited 0 -- so the array reported 0:0 after delivering 6 of
+# !! the 18 cells. The fix is `< /dev/null` on the trainer call. See the dec26 script.
 # No `case` on the array index anywhere in this script: a case fallback on $SLURM_ARRAY_TASK_ID
 # silently clobbered AR_PER/AR_ROUNDS once and the run reported the launcher's intent, not its
 # own. The cells for this task come from one table, read with awk, and are echoed before use.

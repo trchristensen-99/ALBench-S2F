@@ -1,0 +1,26 @@
+# y230 WAVE 2: the 12 cells wave 1 never ran (it drained its manifest on stdin and did one
+# cell per task). ONE CELL PER ARRAY TASK here, so the same bug could not cost a cell again.
+#
+# Already on disk from wave 1, do NOT repeat: base_r1 base_r2 base_r3 base_r4 prixfixe_r4
+# placebo_r4. With the 12 below the design is complete: base x4, prixfixe x4, placebo x4,
+# elites x3, framing x3 = 18.
+#
+# The arms are INTERLEAVED down the task index, not grouped, for the reason wave 1 gave: a
+# task or a node that dies then costs one replicate of several arms rather than a whole arm,
+# and no arm's within-arm spread is also a within-GPU/within-hour spread. The within-arm
+# replicate is the baseline every between-arm number is read against (YEAST_HANDOFF.md 1.2).
+# With --array=1-12%8 the first eight tasks cover two full replicates of all four arms.
+#
+# job	cell			arm	rep	extra flags (passed verbatim to arch_autoresearch)
+1	y230_prixfixe_r1	prixfixe	1	--context_file CTXDIR/y230_ctx_prixfixe.txt
+2	y230_placebo_r1	placebo	1	--context_file CTXDIR/y230_ctx_placebo.txt
+3	y230_elites_r1	elites	1	--elites 4 --local_share 0.25:0.60
+4	y230_framing_r1	framing	1	--style explore_reflect
+5	y230_prixfixe_r2	prixfixe	2	--context_file CTXDIR/y230_ctx_prixfixe.txt
+6	y230_placebo_r2	placebo	2	--context_file CTXDIR/y230_ctx_placebo.txt
+7	y230_elites_r2	elites	2	--elites 4 --local_share 0.25:0.60
+8	y230_framing_r2	framing	2	--style explore_reflect
+9	y230_prixfixe_r3	prixfixe	3	--context_file CTXDIR/y230_ctx_prixfixe.txt
+10	y230_placebo_r3	placebo	3	--context_file CTXDIR/y230_ctx_placebo.txt
+11	y230_elites_r3	elites	3	--elites 4 --local_share 0.25:0.60
+12	y230_framing_r3	framing	3	--style explore_reflect
