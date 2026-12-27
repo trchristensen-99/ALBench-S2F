@@ -8,6 +8,14 @@
 #SBATCH --time=12:00:00
 #SBATCH --signal=B:USR1@180
 #SBATCH --partition=cpuq
+# NAMED, not inherited. arm2's controller did not say a QoS and took the login default, which
+# is `default` -- a GPU QoS capped at 8 jobs per user. That was free on Dec 24 and is not now:
+# 8 ar195 GPU jobs hold it, so arm3's controller was submitted, became the 9th, and parked on
+# QOSMaxJobsPerUserLimit, which reads exactly like ordinary queueing. The controller wants 2
+# CPUs and no GPU, so it has no business in a GPU QoS at all. cpuq_base is the CPU QoS: 40 jobs
+# per user, 2-day wall, no GPU TRES. The TimeLimit above is set in the same breath on purpose --
+# a QoS whose MaxWall is under the job's limit parks it just as silently.
+#SBATCH --qos=cpuq_base
 # The controller of search arm3 -- the THIRD run of the one configuration arm1 and arm2 ran.
 # Arm1 found state-space-longconv at 0.9566 val / 0.9385 test genomic. Two arms give a
 # between-run spread of two points, which is barely a spread; the yardstick the 557 ar195 models
