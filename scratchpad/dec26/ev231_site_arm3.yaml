@@ -42,30 +42,50 @@
 # the other two, so it stays untyped -- but the arm is only comparable if it drew the same class,
 # and that is a measurement, not an assumption. Read starts.jsonl before reading the scores.
 #
-# ONE QOS, AND IT IS `default`, exactly as arm1 and arm2. Re-measured 2026-12-26:
-#   * slow_nice is at its 40-job cap (39 running + 2 pending ar195); unchanged since Dec 24.
-#   * `default` is at 8 of 8 -- with MY OWN ar195 jobs, which carry 11:30:00 walls and are 5h in,
-#     so they drain within hours and the designs start as they go. The controller proposes
-#     designs one at a time (arm2's starts are ~3 min apart), so this costs a short wait at the
-#     head of the arm, not throughput.
-#   * koolab/bio_ai has 2 of 8 free and a 2-day wall, which would start sooner. It is still NOT
-#     used: it is a different account, the 6 jobs in it are ar195's, and arm1/arm2 ran under
-#     cshlsbs. Account does not change a score, but "identical" is the only property this arm
-#     has, and it is cheap to keep whole.
+# THE LANE: bio_ai FIRST, THEN `default`. THE BINDING LIMIT IS A JOB COUNT, NOT HARDWARE.
+# Measured 2026-12-26, and the distinction is the whole point:
+#   * 10 V100s are idle this minute (bamgpu01, 04, 11, 12) -- the exact class arm1 and arm2 ran
+#     on. Only ONE full H100 is free (bamgpu27); bamgpu18's 28 "free h100" are MIG slices, which
+#     time_budget.py costs at 8.0x and which live in their own `mig` QoS. There is no H100
+#     capacity to pin to even if pinning were wanted, which the block above says it is not.
+#   * So the arm is not short of GPUs. It is short of SLOTS: `default` caps at 8 jobs per user
+#     and my own 8 ar195 jobs hold all 8, so arm3's first design parked on
+#     QOSMaxJobsPerUserLimit the moment it was submitted. Six of those ar195 jobs are 5h26 into
+#     an 11:30 wall, so the first slot frees in ~6h. Waiting would leave 10 idle V100s idle.
+#   * koolab/bio_ai has 2 of 8 slots free, a 2-day wall, and reaches the SAME gpuq V100s.
+#     arm2's site file declined it for a reason that has since expired -- "the yeast y230 wave 2
+#     is there, and it is a different account, so the two do not compete". y230 finished (247
+#     models, 18 cells). The 6 jobs in bio_ai now are ar195's.
+#   * The QoS list is a cascade: evoloop's jobs.Slurm.pick_qos counts my jobs in each named QoS
+#     and takes the first with room, so designs fill bio_ai's 2 free slots and the rest fall
+#     through to `default` as it drains. Nothing is pinned to a lane that is full.
+#
+# WHY THIS DOES NOT BREAK THE REPLICATE. The per-design training budget is set by
+# per_model_cap_min(D, gpu): D is fixed at 300k and `gpu` is the DEVICE CLASS. QoS and account
+# are nowhere in it. They decide when a design starts and which fairshare pool is charged, not
+# how long it trains or on what. The harness, pool, D, input standard, allowance and proposer
+# model are untouched. What must match arm1/arm2 is the GPU class, and that is checked by
+# measurement (see the lottery note above), not bought by staying in a full queue.
 name: cshl-elzar
 compute:
   scheduler: slurm
   allocation: per_design
   partition: gpuq
   qos:
-    - {name: default, max_jobs: 8}
+    - {name: bio_ai, max_jobs: 8}
+    - {name: default}
   gpus_per_job: 1
   gpu_type: null
   cpus_per_job: 8
   mem_gb: 96
   time_limit: "12:00:00"
   extra_sbatch:
-    - "--account=cshlsbs"
+    # koolab, not cshlsbs: bio_ai is only reachable under koolab, and `default` is reachable
+    # under both (my associations: cshlsbs -> cpuq_base,default,fast,mig,slow_nice;
+    # koolab -> bio_ai,cpuq_base,default,fast,koolab,koolab_shared,slow_nice), so ONE account
+    # serves the whole cascade and no design has to guess which it is under. The account
+    # charges a fairshare pool; it does not reach the model.
+    - "--account=koolab"
     # bamgpu23 advertises four healthy H100s and fails every CUDA init.
     - "--exclude=bamgpu23"
   setup:
