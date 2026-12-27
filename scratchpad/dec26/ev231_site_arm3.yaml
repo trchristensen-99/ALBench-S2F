@@ -36,11 +36,27 @@
 #   gpuq pool (bamgpu19, bamgpu27) against the whole cluster's demand -- a lane that is "unused"
 #   because it is too small and too short to hold this job, not because nobody noticed it.
 #
-# THE GPU CLASS IS A LOTTERY, AND THE READOUT SHOULD CHECK IT. Because the request is untyped
-# (gpu_type: null, as arm1 and arm2 had it), nothing GUARANTEES arm3 draws V100s the way arm1 and
-# arm2 did; `default` permits gres/gpu:h100=4. Leaving it untyped is what keeps arm3 identical to
-# the other two, so it stays untyped -- but the arm is only comparable if it drew the same class,
-# and that is a measurement, not an assumption. Read starts.jsonl before reading the scores.
+# THE GPU CLASS IS PINNED, BECAUSE IT IS THE BUDGET. `--constraint=v100` below.
+#
+# The request was untyped at first, as arm1's and arm2's were, and that was wrong in a way worth
+# writing down. Untyped does not mean "same as arm1/arm2"; it means the per-design training
+# budget is drawn from a scheduling lottery, because per_model_cap_min keys off the GPU CLASS and
+# GPU_FACTORS swings it 5x (V100 5.0, H100 1.0). `default` permits gres/gpu:h100=4 and bio_ai
+# permits 20, so a single H100 draw would hand one design ~116 min where its arm-mates got ~580
+# -- and a design truncated by that would read as the SEARCH performing worse, which is the one
+# conclusion this arm exists to support. arm1 and arm2 drew 17/17 V100 by luck. Luck is not a
+# control.
+#
+# So arm3 ENFORCES what the other two merely happened to get. This is not a deviation from the
+# replicate; it is the replicate's defining property made explicit, and it is the only change
+# here that the other two arms would benefit from having had. The cost is nothing: V100s are the
+# idle class (10 free when this was set), and both designs already running had drawn V100 anyway.
+#
+# A reader can confirm the class three ways, and should not need to trust this comment:
+#   * every design's runs/arm3/out/R*/starts.jsonl records the device nvidia-smi reported;
+#   * EVO_GPU_CONSTRAINT below is exported into every design's job script;
+#   * outputs/evoloop_k562/arm3/lane_provenance.json states it beside the artefacts themselves.
+# scratchpad/dec26/ev231_verify_arm3.py tallies the starts by class and flags a non-V100 one.
 #
 # THE LANE: bio_ai FIRST, THEN `default`. THE BINDING LIMIT IS A JOB COUNT, NOT HARDWARE.
 # Measured 2026-12-26, and the distinction is the whole point:
@@ -88,6 +104,11 @@ compute:
     - "--account=koolab"
     # bamgpu23 advertises four healthy H100s and fails every CUDA init.
     - "--exclude=bamgpu23"
+    # THE BUDGET, EXPRESSED AS HARDWARE. See the block above: per_model_cap_min keys the
+    # per-design training cap off the GPU class, 5x between V100 and H100, so leaving the class
+    # to the scheduler leaves the budget to the scheduler. arm1/arm2 drew 17/17 V100; arm3 is
+    # held there on purpose. Feature name is `v100` as AvailableFeatures reports it.
+    - "--constraint=v100"
   setup:
     - "export REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F"
     - "export PATH=$REPO/.venv/bin:$PATH"
@@ -102,6 +123,10 @@ compute:
     # supposed to hold fixed.
     - "export EVO_POOL=/grid/koo/home/christen/nov25_extra/pools_multicell/genomic_d300000.multicell.npz"
     - "export EVO_D=300000"
+    # Inert, and deliberately so: nothing reads it. It exists so the pinned class appears in
+    # every design's own job script, where a later readout looking at artefacts rather than at
+    # this file can see that arm3 ENFORCED V100 instead of drawing it.
+    - "export EVO_GPU_CONSTRAINT=v100"
     # ARM 3. The ONLY line that differs from arm2's site file, and it must differ: every design
     # writes r00_arch_NNN{,_meta}.json into this one shared directory, and the design numbering
     # restarts at R1 in a new run, so pointing arm3 at arm1's or arm2's directory would have it

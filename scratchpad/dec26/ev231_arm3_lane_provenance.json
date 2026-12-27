@@ -1,0 +1,21 @@
+{
+  "arm": "arm3",
+  "written": "2026-12-26",
+  "what_this_file_is": "The compute lane arm3's designs ran in, recorded beside the artefacts so a readout does not have to trust a site file it cannot see.",
+  "gpu_constraint": "v100",
+  "gpu_constraint_enforced_from_design": "R3",
+  "designs_before_the_pin": {
+    "R1": "V100 (Tesla V100-SXM2-32GB, bamgpu11, restart 0)",
+    "R2": "V100 (Tesla V100-SXM2-32GB, bamgpu11, restart 0)",
+    "note": "Both drew V100 untyped, so no design in this arm ran on another class. Nothing was discarded."
+  },
+  "why_it_is_pinned": "per_model_cap_min(D, gpu) in albench/core/time_budget.py sets the per-design TRAINING cap from the GPU class, and GPU_FACTORS swings it 5x (V100 5.0, H100 1.0): ~580 min on a V100 against ~116 on an H100 at D=300k. An untyped request therefore draws the compute budget from a scheduling lottery. A design truncated by an H100 draw would read as the SEARCH performing worse, which is the one conclusion this arm exists to support.",
+  "relation_to_arm1_arm2": "arm1 and arm2 requested untyped and drew 17/17 V100 by luck, verified from their own runs/*/out/R*/starts.jsonl. arm3 enforces the same class rather than hoping for it. This makes arm3 a stricter replicate, not a different one: nothing about the pool, D, harness, input standard, allowance or proposer model differs.",
+  "qos": "bio_ai then default (cascade); account koolab",
+  "qos_does_not_affect_the_budget": "per_model_cap_min takes D and the GPU class only. QoS and account decide when a design starts and which fairshare pool is charged, not how long it trains or on what.",
+  "how_to_check_this_independently": [
+    "runs/arm3/out/R*/starts.jsonl -- the device nvidia-smi reported, per start",
+    "runs/arm3/out/R*/job0/next -- EVO_GPU_CONSTRAINT exported in the job script",
+    "scratchpad/dec26/ev231_verify_arm3.py -- tallies starts by class and flags a non-V100 one"
+  ]
+}
