@@ -17,13 +17,55 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 
 import numpy as np
 
 ROOTS = [r for r in (sys.argv[1:] or [os.environ.get("ALBENCH_OUTPUTS", "outputs")]) if r]
+
+#: The two harnesses spell the same three quantities differently, and until 2026-12-27 this
+#: script knew only the human spellings. Pointed at the yeast metas the handoff tells a
+#: collaborator to point it at (§3.2b), it matched nothing, printed "0 model metas" and exited
+#: 0 -- a tool that cannot do its job reading as a tool that found nothing to do. The audit of
+#: y230's 247 models returned zero rows for two independent reasons: the architecture loop
+#: never stamps ``D``, and ``albench/yeast/harness.py`` writes ``epochs_run`` rather than
+#: ``epochs_trained``. Both are read here now, and a zero-row run is an error rather than a
+#: silent success.
+EPOCH_KEYS = ("epochs_trained", "epochs_run")
+SIZE_KEYS = ("D", "n_train")
+
+#: Last resort for the training size: the architecture loop names its cells `..._d600000` but
+#: has never stamped `D` into a model meta, so all 682 ar195 metas and all 247 y230 ones are
+#: unreadable by size. The loop now stamps it, but that does nothing for what is already on
+#: disk -- and what is on disk is the entire evidence base these constants are fitted from.
+#: Recovering it from the directory name is explicitly a fallback: `size_source` records which
+#: runs needed it, so a table built partly from parsed names can never pass as a table built
+#: from stamped ones.
+DIR_D = re.compile(r"_d(\d+)(?:_|$)")
+
+
+def _first(m: dict, keys: tuple[str, ...]):
+    for k in keys:
+        v = m.get(k)
+        if v is not None:
+            return v
+    return None
+
+
+def _size_from_path(p: str):
+    """`.../sz_w2x4_n2_d600000/r02_arch_02_meta.json` -> 600000, searching outward."""
+    parts = os.path.normpath(p).split(os.sep)
+    for part in reversed(parts[:-1]):
+        m = DIR_D.search(part)
+        if m:
+            return int(m.group(1))
+    return None
+
+
 rows = []
+skipped = defaultdict(int)
 for root in ROOTS:
     for p in glob.glob(os.path.join(root, "*", "*_meta.json")) + glob.glob(
         os.path.join(root, "*", "*", "*_meta.json")
@@ -31,21 +73,35 @@ for root in ROOTS:
         try:
             m = json.load(open(p))
         except Exception:
+            skipped["unreadable"] += 1
             continue
         if not isinstance(m, dict):
+            skipped["not a dict"] += 1
             continue
-        ep = m.get("epochs_trained")
+        ep = _first(m, EPOCH_KEYS)
         sec = m.get("train_time_sec")
-        D = m.get("D")
+        D = _first(m, SIZE_KEYS)
         tc = m.get("train_config") or {}
-        if ep is None or sec is None or D is None:
+        if ep is None:
+            skipped["no " + "/".join(EPOCH_KEYS)] += 1
+            continue
+        if sec is None:
+            skipped["no train_time_sec"] += 1
+            continue
+        size_source = "stamped"
+        if D is None:
+            D = _size_from_path(p)
+            size_source = "parsed from the directory name"
+        if D is None:
+            skipped["no " + "/".join(SIZE_KEYS) + " and no _d<N> in the path"] += 1
             continue
         rows.append(
             {
                 "D": int(D),
+                "size_source": size_source,
                 "ep": int(ep),
                 "sec": float(sec),
-                "req": tc.get("epochs"),
+                "req": tc.get("epochs", (m.get("hparams") or {}).get("epochs")),
                 "gpu": str(m.get("gpu", "?")),
                 "cap_hit": m.get("cap_hit"),
                 "stop_reason": m.get("stop_reason"),
@@ -53,9 +109,27 @@ for root in ROOTS:
                 "dir": os.path.basename(os.path.dirname(p)),
             }
         )
-print(f"{len(rows):,} model metas with epochs_trained + train_time_sec")
+print(f"{len(rows):,} model metas with an epoch count, a wall time and a training size")
+if skipped:
+    print("skipped: " + ", ".join(f"{n:,} with {why}" for why, n in sorted(skipped.items())))
+_parsed = sum(1 for r in rows if r["size_source"] != "stamped")
+if _parsed:
+    print(
+        f"WARNING: {_parsed:,} of {len(rows):,} rows took their training size from the directory "
+        "name because the meta does not stamp it. Those sizes are a filename convention, not a "
+        "record of what was loaded."
+    )
 if not rows:
-    sys.exit(0)
+    # NOT exit 0. The constants in time_budget.py are edited from this table, so a run that
+    # produced no table must not look like a run that produced an empty one.
+    print(
+        "\nNOTHING TO AUDIT. Every meta under these roots is missing one of the three fields\n"
+        "above -- see the 'skipped' line for which. This is the failure mode the yeast handoff\n"
+        "walked into: the human and yeast harnesses spell these differently, and a tool that\n"
+        "silently matches nothing is indistinguishable from a cap that is fine.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 
 def gclass(g):

@@ -58,6 +58,29 @@ D_EXPONENT = 0.87
 #: Wall clock a GPU class needs relative to an H100, end to end (not FLOPs).
 #:
 #: Measured in the same table, V100 needs 2.8-3.6x an H100 and a MIG slice 7.3-8.3x.
+#:
+#: 2026-12-27: THAT RANGE DOES NOT REPRODUCE, and the value below is not the safety margin
+#: this comment claims it is. ``scripts/analysis/cap_audit.py`` could not read a single one of
+#: the study's metas until it was repaired on this date -- the architecture loop never stamped
+#: ``D``, so the audit matched 0 of 682 ar195 models and 0 of 247 y230 ones and exited 0. Run
+#: against the repaired reader, at the two sizes where both GPU classes have real counts, the
+#: per-epoch ratio is:
+#:
+#:     D=75,000    H100 22.5 s/epoch   V100 113.0 s/epoch   ->  5.02x
+#:     D=300,000   H100 66.2 s/epoch   V100 326.8 s/epoch   ->  4.94x
+#:
+#: So 5.0 is the measurement, not a margin above it, and the cap is calibrated rather than
+#: generous. Two consequences. The 55% truncation in ar195 is NOT a too-small GPU factor; it
+#: is ``MINUTES_AT_REFERENCE_D`` -- the same audit puts the p90 V100 need at D=300k at 831 min
+#: against the 587 this module recommends. And the end-to-end need ratio (~7.1x at D=300k) is
+#: not the per-epoch ratio (4.94x), which it would be if epochs-to-best were GPU-independent.
+#:
+#: BOTH NUMBERS ARE STILL UNPAIRED: of 665 (architecture, D) combinations in ar195, exactly 3
+#: ran on both classes, so neither ratio can separate the hardware from the mix of
+#: architectures that happened to land on each class. The paired measurement -- same
+#: architecture, same size, same seed, both classes -- is `scratchpad/dec27/tb253_*`. Do not
+#: edit the value below from the unpaired numbers above; edit it when that wave reports.
+#:
 #: The factors below are DELIBERATELY above the measured ratios, and the one direction
 #: that matters is which way the error points: a factor that is too small makes the cap
 #: too short and produces the silent truncation this module exists to stop, while one

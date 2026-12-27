@@ -2176,6 +2176,18 @@ def main():
                     epochs_requested=tc.get("epochs"),
                 ),
                 "gpu": gpu,
+                # THE TRAINING SIZE, STAMPED. It was only ever in the cell's directory name
+                # (`..._d600000`), which meant `scripts/analysis/cap_audit.py` -- the one tool
+                # AGENTS.md and the yeast handoff name for re-measuring time_budget.py's
+                # constants -- matched zero of the 682 ar195 metas and zero of the 247 y230
+                # ones, printed "0 model metas" and exited 0. The per-model wall cap scales
+                # with D, so a cap audit that cannot read D is the audit of nothing.
+                # `D` is the size the cap was computed from; `n_train` is the number of rows
+                # that were actually loaded. They are stamped separately on the same
+                # principle as `shift_max_used` above -- one says what was asked for, the
+                # other what the code used, and a reader can check they agree.
+                "D": args.D,
+                "n_train": len(tr_s),
                 "source": p["source"],
                 "harness": args.harness,
             }

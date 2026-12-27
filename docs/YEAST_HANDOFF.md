@@ -171,6 +171,23 @@ cost.
 Across our wave: `corr(params, val_r) = −0.057`, while `corr(params, truncated) = +0.38`. Big
 models are not more accurate here; they are more likely to run out of clock.
 
+**Re-measured 2026-12-27 over all 682 ar195 metas, and the censoring was hiding the result
+rather than causing it.** The obvious objection to the line above is that it is an artefact:
+the big models are the censored ones, so of course they score no better. Removing them makes
+the relationship *stronger*, not weaker:
+
+| runs included | n | `corr(params, val_r)` |
+|---|---|---|
+| all | 682 | **−0.111** |
+| only those the clock never touched | 306 | **−0.342** |
+
+Each number is confounded in the opposite direction — conditioning on "finished" selects for
+speed, which correlates with size — so read the truth as bracketed by the two. The bracket does
+not contain zero and is entirely negative. **Capacity is not merely neutral here, it is
+negative, and the earlier −0.057 understated it.** Nothing was retrained to learn this; it
+cost no GPU time. Retraining a 30-model sample to uncensor it directly would have cost 300–600
+GPU-h (one ar195 model is 9.8 h on a V100 at D=600k), which is why the measurement came first.
+
 Best accuracy-per-parameter in the wave: **0.9662 at 1.59M parameters**, against a tuned-LegNet
 reference of **0.9622** and a top scorer of **0.9729 at 16.2M**. Four percent of the parameters for
 99.3% of the best score.
@@ -481,13 +498,41 @@ all members, while the quantity those classes exist for is the ref/alt **differe
 (`scripts/analysis/eval_yeast_oracle_by_class.py` computes that separately, and it should be
 wired into the harness before a paired-class result is reported).
 
-**(b) The time budget is still human-measured.**
+**(b) The time budget is still human-measured — and until 2026-12-27 the tool named here could
+not read a single meta this study has produced.**
 `albench/core/time_budget.py`'s constants come from 17,326 human K562 model metas. Yeast
 runtime is roughly 10x mammalian per sequence and the yeast ladder starts at 600k, so
 `per_model_cap_min()` is extrapolating well outside what it was fitted on. Re-measure with
 `scripts/analysis/cap_audit.py` on your own yeast metas before the first real wave, and edit
 `time_budget.py` and nothing else. The harness writes `cap_hit` so the audit has something to
 read.
+
+**Before you trust that instruction, read what it did.** `cap_audit.py` keys on `D`,
+`epochs_trained` and `train_time_sec`. The architecture loop never stamped `D` at all, and
+`albench/yeast/harness.py` writes `epochs_run` rather than `epochs_trained` — so the audit
+matched **0 of 682** ar195 metas and **0 of 247** y230 ones, printed `0 model metas` and
+**exited 0**. A tool that cannot do its job was indistinguishable from a cap that is fine.
+Fixed on 2026-12-27: both spellings are read, the training size falls back to the `_d<N>` in
+the directory name (flagged in the output, because a filename is a convention and not a record
+of what was loaded), and a zero-row run now exits 2.
+
+Two things fell out of the first run that could see the data:
+
+- **`GPU_FACTORS["V100"] = 5.0` is the measurement, not the safety margin the docstring claims
+  it is.** At matched `D` the per-epoch ratio is **5.02x** (D=75k) and **4.94x** (D=300k). The
+  documented "measured 2.8–3.6x" does not reproduce. So the 55% truncation in ar195 is *not* a
+  too-small GPU factor — it is `MINUTES_AT_REFERENCE_D`: the same audit puts the p90 V100 need
+  at D=300k at **831 min** against the **587** this module recommends.
+- **Both numbers are still unpaired.** Of 665 (architecture, D) combinations in ar195, exactly
+  **3** ran on both GPU classes, so neither ratio can separate the hardware from the mix of
+  architectures that happened to land on each class. The paired measurement — same
+  architecture, same size, same seeds, both classes — is running as `scratchpad/dec27/tb253_*`.
+  **Do not edit the constants from the unpaired numbers above.**
+
+The yeast metas cannot be rescued by the filename fallback (y230's cells are named
+`y230_base_r1`, with no size in the path), so the yeast constants genuinely need new runs.
+`tb253` supplies them: `bench33_yeast.py` stamps `D`, and its runs are uncapped, so their
+epochs-to-best is the uncensored quantity the constants are meant to be fitted on.
 
 **(c) Only 5 of the 9 reservoir strategies run under `--task yeast`, there is no yeast
 `genomic` reservoir, and none of them can be labelled in TWO conditions.**
@@ -511,11 +556,40 @@ Note what this does *not* block: `random` is available as a base corpus at every
 measurements alone, so Track B's **matched from-scratch control** — the comparison that
 decides anything — can be run today.
 
-**(d) The yeast noise floors are unmeasured.**
+**(d) The yeast noise floors are unmeasured.** *(Being measured: `tb253`, launched
+2026-12-27.)*
 §5.3 gives the human between-seed and between-pool standard deviations. The yeast equivalents
 do not exist, so no yeast ranking can be called yet. Measuring them is cheap and is the first
 thing worth spending GPU on: replicate cells of one configuration, which §1.2 says you need as
 the denominator anyway.
+
+`scratchpad/dec27/tb253_*` buys this: four architectures spanning 1.3M–5.7M parameters
+(`dream_rnn` plus three taken from y230 metas' own `source` field), 6 seeds at D=30k and 4 at
+D=100k, on both GPU classes, uncapped. ~66 GPU-h. The endpoints are pre-committed in
+`scratchpad/dec27/tb256_floor_readout.py` and include the floor on the **contrast** endpoint,
+which is what the library is actually bought for and which has no floor at all today.
+
+**Why a floor is needed even though y230 shipped replicate cells.** y230's own within-arm
+across-cell sd is a denominator for *cell-best* validation Pearson. It is not a seed floor,
+and cell-best is a **maximum over however many models that cell trained** — which the arms did
+not match: 6 models per cell in `base` against 19 in `prixfixe`. Matching the draw count by
+subsampling every cell to the smallest (`scratchpad/dec27/tb251_prep.py`, exploratory, written
+after the wave finished) collapses the effects:
+
+| arm | models/cell | P1 raw − base | P1 draw-matched − base |
+|---|---|---|---|
+| `elites` | 18 | +0.0108 (null) | +0.0097 (null) |
+| `framing` | 11 | +0.0051 (null) | +0.0038 (null) |
+| `placebo` | 15 | **+0.0153 (DIFFERENT)** | +0.0031 (null) |
+| `prixfixe` | 19 | **+0.0149 (DIFFERENT)** | +0.0089 (null) |
+
+Read raw, the pre-committed rule calls `placebo` and `prixfixe` different from `base` — and
+since `placebo` ≥ `prixfixe`, it would have reported "a longer, more authoritative prompt
+helps". Draw-matched, **every arm is a null**, which is the clean negative the design was built
+to produce and agrees with §1.1. The matched statistic is conservative (the smallest cell has
+only 2 models, which inflates its sd), so report both; the direction is not in doubt, because
+the raw gaps shrink 3–5x under matching. **Any future arm comparison must either equalise
+models per cell or report a draw-matched statistic.**
 
 ~~**(e) `scripts/build_pool.py` still defaults `--oracle-id` to the human oracle.**~~
 **Fixed 2026-12-24.** The stamp now follows `--task`: `oracle_v3` for k562,

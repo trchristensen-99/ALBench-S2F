@@ -1,0 +1,64 @@
+# tb253 YEAST NOISE FLOOR + PAIRED GPU FACTOR + YEAST CAP CONSTANTS. One wave, three answers,
+# because one UNCAPPED run that keeps its per-epoch history answers all three.
+#
+#   (1) THE FLOOR (YEAST_HANDOFF.md 3.2d, "the first thing worth spending GPU on"). Exactly one
+#       yeast configuration has a measured between-seed sd (dream_rnn/e60: 0.0101 at 30k,
+#       0.0012 at 100k). One point is not a floor: it cannot say whether the sd depends on the
+#       architecture or on D, and every yeast ranking is read against it -- including y230's,
+#       whose five arms all turn out to be nulls once their draw counts are matched.
+#
+#   (2) THE YEAST CAP CONSTANTS (3.2b). time_budget.py is fitted on human K562 metas and is
+#       extrapolating on yeast. These runs are uncapped (bench33_yeast.py applies no wall cap),
+#       so their epochs-to-best and sec/epoch are the uncensored quantities the constants are
+#       supposed to be fitted on, and -- unlike y230's and ar195's -- their metas stamp D, so
+#       cap_audit.py can actually read them.
+#
+#   (3) THE GPU FACTOR, PAIRED. GPU_FACTORS["V100"]=5.0 is documented as deliberately above a
+#       "measured 2.8-3.6x". The repaired cap_audit says otherwise: at matched D the per-epoch
+#       ratio is 5.02x (D=75k) and 4.94x (D=300k), so 5.0 is the measurement rather than a
+#       margin. But that is still unpaired -- 3 of 665 (architecture, D) combinations in ar195
+#       ran on both classes -- so it cannot say whether the factor depends on the model. Here
+#       the same architecture, size and seeds run on both classes. c01 and c03 differ by 4x in
+#       per-epoch cost at the same size, so if the factor is architecture-dependent this wave
+#       will see it.
+#
+# WHY NOT THE ar195 UNCENSORING. That was the other candidate for this budget and the free
+# tests retired it: corr(params, val_r) is -0.111 over all 682 runs and -0.342 over the 306 the
+# clock never touched, so removing the censoring makes "capacity does not buy accuracy" STRONGER,
+# not weaker. The confound pointed the conservative way. Retraining a 30-model sample would have
+# cost 300-600 GPU-h (one ar195 model is 9.8 h on a V100 at D=600k) to confirm a sign we already
+# have both sides of.
+#
+# ARCHITECTURES. Extracted from y230 metas' own `source` field, so the wave trains exactly what
+# y230 produced. Chosen to SPAN parameter count, not to top the leaderboard, because the
+# capacity axis is what the floor will be applied to. All four passed a smoke train under this
+# harness's recipe (tb255); c05, a top-scoring design, did not -- it produces no finite
+# validation Pearson, which is why the screen exists.
+#   dream_rnn  4,199,810p  the reference, and the one configuration with a prior floor
+#   c01        1,273,572p  11.1 s/epoch -- the SLOW one, and the reason a flat cap is a search bias
+#   c03        2,988,581p   2.7 s/epoch -- the fast one, 4x cheaper per epoch at the same size
+#   c07        5,659,202p   5.5 s/epoch -- the largest, and y230's best scorer (val 0.8540)
+#
+# LANES. V100 rows run now on the 16 free V100s via koolab/bio_ai (8 jobs, 2-day wall -- needed,
+# because c01 at D=30k is ~14 h over 6 seeds). H100 rows queue on cshlsbs/default (8 jobs, 12 h
+# wall -- every H100 row fits). The floor is obtainable from either arm alone, so neither blocks
+# the other. QOS and TimeLimit are set together at submission, never separately.
+#
+# cfg is e150 everywhere: the converged default. The recipe axis is NOT swept -- handoff 1.1
+# measured it at -0.0005 against corpus identity's -0.2527.
+#
+# arch        D        seeds                             gpu    est GPU-h
+dream_rnn     30000    123456,654321,11,22,33,44         v100     2.0
+c01           30000    123456,654321,11,22,33,44         v100    13.9
+c03           30000    123456,654321,11,22,33,44         v100     3.4
+c07           30000    123456,654321,11,22,33,44         v100     6.9
+c03           100000   123456,654321,11,22               v100     7.5
+c07           100000   123456,654321,11,22               v100    15.3
+dream_rnn     30000    123456,654321,11,22,33,44         h100     0.4
+c01           30000    123456,654321,11,22,33,44         h100     2.8
+c03           30000    123456,654321,11,22,33,44         h100     0.7
+c07           30000    123456,654321,11,22,33,44         h100     1.4
+dream_rnn     100000   123456,654321,11,22               h100     0.8
+c01           100000   123456,654321,11,22               h100     6.2
+c03           100000   123456,654321,11,22               h100     1.5
+c07           100000   123456,654321,11,22               h100     3.1
