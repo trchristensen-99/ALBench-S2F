@@ -1,0 +1,100 @@
+# evoloop site file for the REAL human K562 arm on the CSHL Elzar cluster -- ARM 3.
+#
+# This is arm2's site file with ONE line changed (EVO_CELL_DIR, below), which is arm1's with one
+# line changed. Three arms, one configuration. Arm1 and arm2 give a between-run spread of two
+# points; the comparison that matters is against the 557 ar195 models our own loop has trained,
+# and two points barely resolve it. Arm3 is the third point. Its value is ENTIRELY in being
+# identical -- an arm that differs in any way that touches the training budget does not widen the
+# comparison, it contaminates it.
+#
+# WHY THIS ARM IS NOT IN `fast`, AND NOT PINNED TO H100. Measured 2026-12-26, and this is the
+# reason the lane question has an answer that looks like a refusal:
+#
+#   The per-design training cap is NOT the Slurm wall limit. adapter/run.py sets it from
+#   albench/core/time_budget.py -- `per_model_cap_min(D, gpu)` -- and that number depends on the
+#   GPU CLASS the design lands on, by a factor of five:
+#       GPU_FACTORS = {"H100": 1.0, "V100": 5.0, ...}
+#   At D=300k that is ~116 min of training on an H100 and ~580 min on a V100.
+#
+#   Those two are NOT equivalent compute. time_budget.py's own docstring records the measured
+#   ratio as "V100 needs 2.8-3.6x an H100" and says the 5.0 factor is "DELIBERATELY above the
+#   measured ratios" so that the cap never binds. The effect is that a V100 design runs with
+#   ~3.0x slack over its measured need and an H100 design with ~1.7x. The V100 lane is the
+#   roomier one.
+#
+#   Every one of the 17 arm1+arm2 designs ran on a V100 -- verified from their own
+#   runs/*/out/R*/starts.jsonl, all "Tesla V100-SXM2-32GB", all restart 0. So arm1 and arm2 were
+#   both measured under the ~580 min cap. Pinning arm3 to H100 would hand it the ~116 min cap and
+#   make it the odd arm out. This is not hypothetical: arm1's R13 and R14 used 4h30 and 7h54 of
+#   V100 wall (sacct 4638327/4638328). Costed at the measured 3.0x, R14's 474 V100-minutes is
+#   ~158 H100-equivalent minutes -- past the ~116 min H100 cap. The H100 lane would have
+#   truncated it, and a truncated design in a replicate arm is worse than no replicate arm.
+#
+#   `fast` cannot be used without that pin. Its wall is 4h and it is capped at gres/gpu:v100=2,
+#   so a V100 design there dies at the wall; only an H100 design fits, which is the pin above.
+#   Its H100 allowance is 2 GPUs, and `sinfo` this hour shows exactly 2 free H100s in the general
+#   gpuq pool (bamgpu19, bamgpu27) against the whole cluster's demand -- a lane that is "unused"
+#   because it is too small and too short to hold this job, not because nobody noticed it.
+#
+# THE GPU CLASS IS A LOTTERY, AND THE READOUT SHOULD CHECK IT. Because the request is untyped
+# (gpu_type: null, as arm1 and arm2 had it), nothing GUARANTEES arm3 draws V100s the way arm1 and
+# arm2 did; `default` permits gres/gpu:h100=4. Leaving it untyped is what keeps arm3 identical to
+# the other two, so it stays untyped -- but the arm is only comparable if it drew the same class,
+# and that is a measurement, not an assumption. Read starts.jsonl before reading the scores.
+#
+# ONE QOS, AND IT IS `default`, exactly as arm1 and arm2. Re-measured 2026-12-26:
+#   * slow_nice is at its 40-job cap (39 running + 2 pending ar195); unchanged since Dec 24.
+#   * `default` is at 8 of 8 -- with MY OWN ar195 jobs, which carry 11:30:00 walls and are 5h in,
+#     so they drain within hours and the designs start as they go. The controller proposes
+#     designs one at a time (arm2's starts are ~3 min apart), so this costs a short wait at the
+#     head of the arm, not throughput.
+#   * koolab/bio_ai has 2 of 8 free and a 2-day wall, which would start sooner. It is still NOT
+#     used: it is a different account, the 6 jobs in it are ar195's, and arm1/arm2 ran under
+#     cshlsbs. Account does not change a score, but "identical" is the only property this arm
+#     has, and it is cheap to keep whole.
+name: cshl-elzar
+compute:
+  scheduler: slurm
+  allocation: per_design
+  partition: gpuq
+  qos:
+    - {name: default, max_jobs: 8}
+  gpus_per_job: 1
+  gpu_type: null
+  cpus_per_job: 8
+  mem_gb: 96
+  time_limit: "12:00:00"
+  extra_sbatch:
+    - "--account=cshlsbs"
+    # bamgpu23 advertises four healthy H100s and fails every CUDA init.
+    - "--exclude=bamgpu23"
+  setup:
+    - "export REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F"
+    - "export PATH=$REPO/.venv/bin:$PATH"
+    - "export PYTHONPATH=$REPO:$REPO/experiments"
+    - "export ALBENCH_REPO=$REPO"
+    - "export HP_ALLOW_UNSTAMPED=1"
+    # The harness settings ar195 sets, so the two searches train identically.
+    - "export AL_RC_MODE=aug"
+    - "export AL_ONECYCLE_FULL=1"
+    # THE SAME CORPUS THE LOOP IS SEARCHING: ar195's default 300k cell pool, two conditions
+    # (K562 column 0, HepG2 column 1). Changing this changes the one thing the comparison is
+    # supposed to hold fixed.
+    - "export EVO_POOL=/grid/koo/home/christen/nov25_extra/pools_multicell/genomic_d300000.multicell.npz"
+    - "export EVO_D=300000"
+    # ARM 3. The ONLY line that differs from arm2's site file, and it must differ: every design
+    # writes r00_arch_NNN{,_meta}.json into this one shared directory, and the design numbering
+    # restarts at R1 in a new run, so pointing arm3 at arm1's or arm2's directory would have it
+    # overwrite their artefacts with files of the same name. The three arms are the SAME
+    # configuration run three times -- that is the point -- so nothing else in this file or in
+    # brief.yaml may move.
+    - "export EVO_CELL_DIR=/grid/koo/home/christen/nov25_extra/outputs/evoloop_k562/arm3"
+    - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp"
+    - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp $EVO_CELL_DIR"
+rules:
+  - "No compute on a login node: the controller itself runs as a Slurm job (evoloop controller)."
+  - "Request GPUs untyped; pin hardware with --constraint only when that type is actually free."
+  - "Never pip install from inside a job; the shared venv is installed from a login node."
+forbid:
+  qos: ["slow_nice"]
+  partition: []
