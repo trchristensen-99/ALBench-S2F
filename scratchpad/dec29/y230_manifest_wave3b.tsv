@@ -1,0 +1,35 @@
+# y230 WAVE 3b (slow_nice half): 8 further replicate cells of the SAME five arms.
+#
+# Identical in every setting to wave 3a -- same manifest format, same flags, same snapshot.
+# The ONLY difference is the lane it is submitted into, and the lane does not reach the model:
+# QoS and account decide when a cell starts and which fairshare pool is charged, not what it
+# trains or on what hardware. The GPU CLASS is held at H100 in both halves, because that is
+# the thing a flat --model_max_min 20 cap keys off: all 18 existing cells ran H100
+# (gres/gpu:h100=1 in sacct), so a V100 cell would get 20 minutes of a ~3x slower card and
+# train a different number of epochs under the same nominal cap. That is the one hardware fact
+# that is NOT free to vary here.
+#
+# WHY A SECOND LANE AT ALL. bio_ai caps at 8 jobs per user, so wave 3a's 12 cells already
+# queue two deep. slow_nice has 40 job slots with 4 in use and a 20-H100 allowance, and it is
+# the lane that is otherwise empty. Running the two halves side by side fills the free H100s
+# instead of leaving wave 3b behind wave 3a's head of line. slow_nice is preemptible, which is
+# why this half is submitted --requeue and why every cell already passes --resume: a preempted
+# cell restarts and picks up the designs it has already written rather than losing them.
+#
+# The arms are again interleaved, and `base` again takes the largest share, for the reason
+# wave 3a's manifest sets out: cell-best is a maximum over the cell's models, base's four
+# existing cells averaged 6 models against 15-19 for every arm it is compared against, and
+# base is the comparator in all four contrasts.
+#
+# Totals once 3a and 3b land: base 10, prixfixe 8, placebo 8, elites 6, framing 6 = 38 cells,
+# against the 18 on disk now.
+#
+# job	cell			arm	rep	extra flags (passed verbatim to arch_autoresearch)
+1	y230_base_r9	base	9	-
+2	y230_prixfixe_r7	prixfixe	7	--context_file CTXDIR/y230_ctx_prixfixe.txt
+3	y230_placebo_r7	placebo	7	--context_file CTXDIR/y230_ctx_placebo.txt
+4	y230_elites_r6	elites	6	--elites 4 --local_share 0.25:0.60
+5	y230_base_r10	base	10	-
+6	y230_framing_r6	framing	6	--style explore_reflect
+7	y230_prixfixe_r8	prixfixe	8	--context_file CTXDIR/y230_ctx_prixfixe.txt
+8	y230_placebo_r8	placebo	8	--context_file CTXDIR/y230_ctx_placebo.txt

@@ -1,0 +1,54 @@
+# y230 WAVE 3 (bio_ai half): 12 NEW replicate cells of the SAME five arms.
+#
+# WHY MORE CELLS, AND WHY THIS SPLIT ACROSS ARMS. The pre-committed readout
+# (scratchpad/dec24/y230_readout.py) makes the CELL the unit of analysis on its primary
+# endpoint: P1 is cell-best validation Pearson, the arm mean of it, judged against 2x the
+# pooled WITHIN-ARM sd of cell-best across replicate cells. With 4/4/4/3/3 cells the arm
+# means carry a standard error of roughly sd/2 -- the same order as the 2*sd threshold they
+# are compared against -- and the pooled sd itself is estimated from about three degrees of
+# freedom per arm. The wave's null is therefore a null with almost no resolving power behind
+# it, which is not the same as evidence of no effect.
+#
+# THE SECOND REASON IS SPECIFIC AND IS WHY `base` GETS FOUR OF THE TWELVE. Cell-best is a
+# MAXIMUM over the models a cell trained, so it rises with the number of models in the cell.
+# Measured from the cells' own artefacts (247 metas over 18 cells):
+#     base      3, 12,  2,  7   (mean  6.0)
+#     prixfixe 19, 22, 20, 15   (mean 19.0)
+#     placebo  13,  9, 20, 18   (mean 15.0)
+#     elites   18, 21, 15       (mean 18.0)
+#     framing  17, 10,  6       (mean 11.0)
+# `base` is the comparator in every single contrast, and it drew a third as many models per
+# cell as the arms it is compared against -- its four cells are the four wave-1 cells, which
+# ran before the stdin-drain fix and were short. A max over 6 draws against a max over 19 is
+# a bias AGAINST base, i.e. toward the positive result, on the exact endpoint the wave exists
+# to report. Adding base cells with the full wave-2 budget is the cheapest available fix, and
+# it is the fix the readout asks for: it says the arms must be read "once draws are matched".
+# Over-weighting base is also statistically right on its own terms, because base appears in
+# four of the four between-arm contrasts and each other arm in only one.
+#
+# NOTHING ELSE MOVES. Same PINNED_SHA snapshot (66b8608), same corpus and val file, same D,
+# --rounds/--per_round, --max_params, --model_max_min, --budget_hours, the same
+# AL_RC_MODE/AL_ONECYCLE_FULL/AL_ARCH_CONTEXT/AL_SHIFT_MAX=0, the same LLM_MODEL
+# (claude-opus-4-5, confirmed as the value all 18 existing cells recorded in config.json),
+# and the same --task yeast. Only the replicate index differs. A cell that differed in any of
+# those would not be poolable with the 18 on disk, and the readout would be reading a
+# mixture of two designs as if it were one.
+#
+# ARMS INTERLEAVED down the task index, as in wave 2: a task or a node that dies then costs
+# one replicate of several arms rather than a whole arm, and no arm's within-arm spread is
+# also a within-hour or within-node spread. With --array=1-12%8 the first eight tasks cover
+# the base additions and one replicate of every other arm.
+#
+# job	cell			arm	rep	extra flags (passed verbatim to arch_autoresearch)
+1	y230_base_r5	base	5	-
+2	y230_prixfixe_r5	prixfixe	5	--context_file CTXDIR/y230_ctx_prixfixe.txt
+3	y230_placebo_r5	placebo	5	--context_file CTXDIR/y230_ctx_placebo.txt
+4	y230_elites_r4	elites	4	--elites 4 --local_share 0.25:0.60
+5	y230_base_r6	base	6	-
+6	y230_framing_r4	framing	4	--style explore_reflect
+7	y230_prixfixe_r6	prixfixe	6	--context_file CTXDIR/y230_ctx_prixfixe.txt
+8	y230_placebo_r6	placebo	6	--context_file CTXDIR/y230_ctx_placebo.txt
+9	y230_base_r7	base	7	-
+10	y230_elites_r5	elites	5	--elites 4 --local_share 0.25:0.60
+11	y230_framing_r5	framing	5	--style explore_reflect
+12	y230_base_r8	base	8	-
