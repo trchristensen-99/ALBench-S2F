@@ -111,14 +111,32 @@ compute:
   scheduler: slurm
   allocation: per_design
   partition: gpuq
-  qos:
-    # default FIRST -- see the lane block above. On 2026-12-29 default is empty and bio_ai is
-    # about to hold the yeast y230 wave-3a array at its 8-job cap; on 2026-12-26, when arm3 was
-    # written, it was the other way round. The cascade's ORDER is a scheduling fact that has to
-    # be re-measured each time; its MEMBERSHIP, the GPU class, and everything below are the
-    # replicate and do not move.
-    - {name: default, max_jobs: 8}
-    - {name: bio_ai, max_jobs: 8}
+  # `default` ONLY -- NOT a cascade, and this is a correction to what was submitted first.
+  #
+  # arm3 cascaded bio_ai-then-default and arm4 was first written as default-then-bio_ai, on the
+  # reasoning that the binding limit is a job count and one should fill whichever lane is free.
+  # That reasoning is right in general and WRONG tonight, for a reason that only shows up when
+  # you read what pick_qos actually counts (evoloop/jobs.py:219): it counts ALL of my jobs in
+  # the named QoS, not just this arm's. The last entry in the list takes the rest
+  # unconditionally. So a `- {name: bio_ai}` fallback means that once this arm has 8 jobs in
+  # `default`, every further design goes to bio_ai and is counted against the SAME 8-job
+  # MaxJobsPU that the yeast y230 wave-3 array is queueing in.
+  #
+  # That would invert the priority order tonight was planned around. The yeast cells are the
+  # first priority and they are H100-BOUND -- their flat --model_max_min 20 cap is only
+  # defensible because every cell sits on one GPU class -- so a bio_ai slot taken by a V100
+  # EvoLoop design is a slot a yeast cell cannot have, while doing nothing for the EvoLoop arm
+  # that `default` could not do a few minutes later. (The V100 and H100 TRES counters in bio_ai
+  # are separate; it is purely the job count that collides, which is exactly the failure mode
+  # this project has been bitten by before.)
+  #
+  # So: no fallback. `default` gives 8 job slots against a gres/gpu:v100=4 TRES cap, which is
+  # the real concurrency here -- 4 designs at once across arm4 and arm5 together. At arm1's
+  # measured ~2.1 h per design that finishes both arms' 16 evaluations well inside a night, and
+  # bio_ai stays entirely with the yeast array. slow_nice is still forbidden below, for the
+  # separate and stronger reason that preemption truncates a design and a truncated design in a
+  # replicate arm reads as the SEARCH performing worse.
+  qos: default
   gpus_per_job: 1
   gpu_type: null
   cpus_per_job: 8
