@@ -224,5 +224,23 @@ if problems:
     for p in problems:
         print("  - " + p)
     sys.exit(1)
-print("OK: every new cell matches the 18 existing ones on task, input standard, shift stamp,")
-print("    output width, proposer model, training arguments and GPU class.")
+
+# SAY WHAT WAS ACTUALLY CHECKED, not just that nothing failed. Every per-model check above --
+# task, input_length, n_out, the AL_SHIFT_MAX stamp, AL_RC_MODE, shift_max_used, the GPU class
+# -- iterates over the cell's models, so with zero models finished they all pass by having
+# nothing to look at. The first run of this script did exactly that: three new cells, no models
+# yet, and it printed a confident OK. That is the same shape as the cap audit that matched 0 of
+# 682 metas, printed "0 model metas" and exited 0, and as wave 1 exiting 0:0 having delivered a
+# third of its cells. A clean report with an empty denominator is not evidence.
+n_checked = sum(len(c["models"]) for c in new_cells)
+if n_checked == 0:
+    print(f"INCONCLUSIVE: {len(new_cells)} new cell(s) exist but NO model has finished yet, so")
+    print("    every per-model check (task, input_length, n_out, AL_SHIFT_MAX, AL_RC_MODE,")
+    print("    shift_max_used, GPU class) passed over an empty set and proves nothing.")
+    print("    What IS established: the cells' training arguments and proposer model match the")
+    print("    18 existing cells, so they are poolable by configuration. Re-run once models land.")
+    sys.exit(0)
+print(f"OK: {n_checked} model(s) across {len(new_cells)} new cell(s) checked, and every one")
+print("    matches the 18 existing cells on task, input standard (150 bp), the AL_SHIFT_MAX='0'")
+print("    stamp, output width vs validation columns, proposer model, training arguments and")
+print("    GPU class.")
