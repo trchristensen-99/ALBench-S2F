@@ -1,0 +1,181 @@
+# evoloop site file for the REAL human K562 arm on the CSHL Elzar cluster -- ARM 5.
+#
+# This is arm4's site file with ONE line changed (EVO_CELL_DIR), which is arm3's with two
+# changed, which is arm2's with one, which is arm1's with one. Five arms, ONE configuration.
+# Its value is ENTIRELY in being identical -- an arm that differs in any way that touches the
+# training budget does not widen the comparison, it contaminates it.
+#
+# WHY A FIFTH ARM, AND WHY IT IS WORTH V100 TIME TONIGHT RATHER THAN LATER. Arm1, arm2 and
+# arm3 completed with 8, 9 and 8 designs (25 in all, counted from r00_arch_*_meta.json under
+# outputs/evoloop_k562/arm{1,2,3}); arm5 launched with this one. They are draws from a single
+# configuration, and the number they exist to produce is the BETWEEN-RUN SPREAD -- the
+# yardstick the ~759 models of our own ar195 loop have to be read against. A spread from three
+# points has TWO degrees of freedom and a standard error around half its own size. Arm4 takes
+# that to three df; arm5 takes it to four, roughly DOUBLING the information behind the
+# yardstick relative to where tonight started.
+#
+# The scheduling fact that makes this the right call rather than a nice-to-have, measured
+# 2026-12-29: 28 V100s are free and exactly ONE H100 is. The yeast y230 wave-3 cells launched
+# tonight are H100-BOUND and must stay that way -- their flat --model_max_min 20 cap is only
+# defensible because every cell in the design sits on one GPU class -- so they cannot absorb
+# idle V100s no matter how many there are. An EvoLoop arm is the only work queued tonight that
+# can, because V100 is the class it is pinned to anyway. The alternative use of those V100s is
+# more ar195, whose 759th model is worth almost nothing. So arm5 is not extra scope; it is the
+# only way to put the idle half of the cluster behind a question that is still short of data.
+#
+# NO --from-run, as for arm3. An arm that starts from another arm's leaderboard is a
+# continuation of it, not an independent draw, and the spread between them would then measure
+# nothing. The controller script says this again where it matters.
+#
+# WHY THIS ARM IS NOT IN `fast`, AND NOT PINNED TO H100. Measured 2026-12-26, and this is the
+# reason the lane question has an answer that looks like a refusal:
+#
+#   The per-design training cap is NOT the Slurm wall limit. adapter/run.py sets it from
+#   albench/core/time_budget.py -- `per_model_cap_min(D, gpu)` -- and that number depends on the
+#   GPU CLASS the design lands on, by a factor of five:
+#       GPU_FACTORS = {"H100": 1.0, "V100": 5.0, ...}
+#   At D=300k that is ~116 min of training on an H100 and ~580 min on a V100.
+#
+#   Those two are NOT equivalent compute. time_budget.py's own docstring records the measured
+#   ratio as "V100 needs 2.8-3.6x an H100" and says the 5.0 factor is "DELIBERATELY above the
+#   measured ratios" so that the cap never binds. The effect is that a V100 design runs with
+#   ~3.0x slack over its measured need and an H100 design with ~1.7x. The V100 lane is the
+#   roomier one.
+#
+#   Every one of the 17 arm1+arm2 designs ran on a V100 -- verified from their own
+#   runs/*/out/R*/starts.jsonl, all "Tesla V100-SXM2-32GB", all restart 0. So arm1 and arm2 were
+#   both measured under the ~580 min cap, and arm3 ENFORCED the same class with the
+#   --constraint=v100 below rather than drawing it. Pinning arm5 to H100 would hand it the
+#   ~116 min cap and make it the odd arm out of four. This is not hypothetical: arm1's R13 and R14 used 4h30 and 7h54 of
+#   V100 wall (sacct 4638327/4638328). Costed at the measured 3.0x, R14's 474 V100-minutes is
+#   ~158 H100-equivalent minutes -- past the ~116 min H100 cap. The H100 lane would have
+#   truncated it, and a truncated design in a replicate arm is worse than no replicate arm.
+#
+#   `fast` cannot be used without that pin. Its wall is 4h and it is capped at gres/gpu:v100=2,
+#   so a V100 design there dies at the wall; only an H100 design fits, which is the pin above.
+#   Its H100 allowance is 2 GPUs, and `sinfo` this hour shows exactly 2 free H100s in the general
+#   gpuq pool (bamgpu19, bamgpu27) against the whole cluster's demand -- a lane that is "unused"
+#   because it is too small and too short to hold this job, not because nobody noticed it.
+#
+# THE GPU CLASS IS PINNED, BECAUSE IT IS THE BUDGET. `--constraint=v100` below.
+#
+# The request was untyped at first, as arm1's and arm2's were, and that was wrong in a way worth
+# writing down. Untyped does not mean "same as arm1/arm2"; it means the per-design training
+# budget is drawn from a scheduling lottery, because per_model_cap_min keys off the GPU CLASS and
+# GPU_FACTORS swings it 5x (V100 5.0, H100 1.0). `default` permits gres/gpu:h100=4 and bio_ai
+# permits 20, so a single H100 draw would hand one design ~116 min where its arm-mates got ~580
+# -- and a design truncated by that would read as the SEARCH performing worse, which is the one
+# conclusion this arm exists to support. arm1 and arm2 drew 17/17 V100 by luck. Luck is not a
+# control.
+#
+# So arm3 ENFORCED what arm1 and arm2 merely happened to get, and arm5 keeps that pin unchanged.
+# This is not a deviation from the replicate; it is the replicate's defining property made
+# explicit. The cost is nothing: V100s are the idle class -- 27 free when this was written,
+# against 2 free H100s -- so the pinned class is also the available one.
+#
+# A reader can confirm the class three ways, and should not need to trust this comment:
+#   * every design's runs/arm5/out/R*/starts.jsonl records the device nvidia-smi reported;
+#   * EVO_GPU_CONSTRAINT below is exported into every design's job script;
+#   * outputs/evoloop_k562/arm5/lane_provenance.json states it beside the artefacts themselves.
+# scratchpad/dec29/ev242_verify_arm5.py tallies the starts by class and flags a non-V100 one.
+#
+# THE LANE: `default` FIRST, THEN bio_ai. THE ORDER IS REVERSED FROM ARM 3, AND THE REVERSAL
+# IS THE SECOND OF THE TWO CHANGED LINES. Measured 2026-12-29, and the reason is the same one
+# arm3's file gives, pointed the other way -- the binding limit is a JOB COUNT, not hardware:
+#   * 27 V100s are free this minute against 2 full H100s. The class this arm must run on is
+#     the idle one, so hardware does not bind in either lane.
+#   * `default` (cshlsbs or koolab, 8 jobs, 12h wall, gres/gpu:v100=4) is EMPTY: my only
+#     running jobs are four ar195 tails, and they are all in slow_nice. On 2026-12-26 default
+#     was full of ar195 and that is exactly why arm3 put bio_ai first. That reason has expired.
+#   * bio_ai (koolab, 8 jobs, 2-day wall) is about to be the CONTENDED lane, not the free one:
+#     the yeast y230 wave 3a submitted tonight is a 12-task array held at %8, so it will sit at
+#     bio_ai's full job cap for most of this run. Leaving bio_ai first would have arm5's
+#     designs park on QOSMaxJobsPerUserLimit behind yeast cells -- which reads as ordinary
+#     queueing -- while four of `default`'s eight slots sat empty next to 27 idle V100s.
+#   * So the cascade is default-first with bio_ai kept as the fallback for when yeast drains.
+#     evoloop's jobs.Slurm.pick_qos counts my jobs in each named QoS and takes the first with
+#     room, so nothing is pinned to a lane that is full either way.
+#   * default's MaxWall is 12h and time_limit below is exactly 12:00:00, which it permits. That
+#     equality is deliberate and is the one thing to re-check if a design ever parks on
+#     QOSMaxWallDurationPerJobLimit. It is not tight for the work: arm1's longest design, R14,
+#     used 7h54 of V100 wall (sacct 4638328), and its second longest 4h30.
+#
+# NOTE THAT THE 12h WALL IS NOT THE TRAINING BUDGET, and must not be confused with it. The
+# per-design cap is per_model_cap_min(D, gpu) -- ~580 min on a V100 at D=300k -- and the Slurm
+# wall is only the outer envelope the design has to finish inside. Changing lanes changes the
+# envelope, never the cap.
+#
+# WHY THIS DOES NOT BREAK THE REPLICATE. The per-design training budget is set by
+# per_model_cap_min(D, gpu): D is fixed at 300k and `gpu` is the DEVICE CLASS. QoS and account
+# are nowhere in it. They decide when a design starts and which fairshare pool is charged, not
+# how long it trains or on what. The harness, pool, D, input standard, allowance and proposer
+# model are untouched. What must match arm1/arm2 is the GPU class, and that is checked by
+# measurement (see the lottery note above), not bought by staying in a full queue.
+name: cshl-elzar
+compute:
+  scheduler: slurm
+  allocation: per_design
+  partition: gpuq
+  qos:
+    # default FIRST -- see the lane block above. On 2026-12-29 default is empty and bio_ai is
+    # about to hold the yeast y230 wave-3a array at its 8-job cap; on 2026-12-26, when arm3 was
+    # written, it was the other way round. The cascade's ORDER is a scheduling fact that has to
+    # be re-measured each time; its MEMBERSHIP, the GPU class, and everything below are the
+    # replicate and do not move.
+    - {name: default, max_jobs: 8}
+    - {name: bio_ai, max_jobs: 8}
+  gpus_per_job: 1
+  gpu_type: null
+  cpus_per_job: 8
+  mem_gb: 96
+  time_limit: "12:00:00"
+  extra_sbatch:
+    # koolab, not cshlsbs: bio_ai is only reachable under koolab, and `default` is reachable
+    # under both (my associations: cshlsbs -> cpuq_base,default,fast,mig,slow_nice;
+    # koolab -> bio_ai,cpuq_base,default,fast,koolab,koolab_shared,slow_nice), so ONE account
+    # serves the whole cascade and no design has to guess which it is under. The account
+    # charges a fairshare pool; it does not reach the model.
+    - "--account=koolab"
+    # bamgpu23 advertises four healthy H100s and fails every CUDA init.
+    - "--exclude=bamgpu23"
+    # THE BUDGET, EXPRESSED AS HARDWARE. See the block above: per_model_cap_min keys the
+    # per-design training cap off the GPU class, 5x between V100 and H100, so leaving the class
+    # to the scheduler leaves the budget to the scheduler. arm1/arm2 drew 17/17 V100; arm3, arm4
+    # and arm5 are held there on purpose. Feature name is `v100` as AvailableFeatures reports it
+    # (confirmed 2026-12-29 from `sinfo -N -p gpuq -o %f`: bamgpu01-14 carry it).
+    - "--constraint=v100"
+  setup:
+    - "export REPO=/grid/wsbs/home_norepl/christen/ALBench-S2F"
+    - "export PATH=$REPO/.venv/bin:$PATH"
+    - "export PYTHONPATH=$REPO:$REPO/experiments"
+    - "export ALBENCH_REPO=$REPO"
+    - "export HP_ALLOW_UNSTAMPED=1"
+    # The harness settings ar195 sets, so the two searches train identically.
+    - "export AL_RC_MODE=aug"
+    - "export AL_ONECYCLE_FULL=1"
+    # THE SAME CORPUS THE LOOP IS SEARCHING: ar195's default 300k cell pool, two conditions
+    # (K562 column 0, HepG2 column 1). Changing this changes the one thing the comparison is
+    # supposed to hold fixed.
+    - "export EVO_POOL=/grid/koo/home/christen/nov25_extra/pools_multicell/genomic_d300000.multicell.npz"
+    - "export EVO_D=300000"
+    # Inert, and deliberately so: nothing reads it. It exists so the pinned class appears in
+    # every design's own job script, where a later readout looking at artefacts rather than at
+    # this file can see that arm5 ENFORCED V100 instead of drawing it.
+    - "export EVO_GPU_CONSTRAINT=v100"
+    # ARM 5. The ONLY line that differs from arm4's site file, and it must differ: every design
+    # writes r00_arch_NNN{,_meta}.json into this one shared directory, and the design numbering
+    # restarts at R1 in a new run, so pointing arm5 at arm1's, arm2's, arm3's or arm4's
+    # directory would have it OVERWRITE their artefacts with files of the same name --
+    # destroying the very replicates this arm exists to be compared with. The five arms are the
+    # SAME configuration run five times -- that is the point -- so nothing else in this file or
+    # in brief.yaml may move.
+    - "export EVO_CELL_DIR=/grid/koo/home/christen/nov25_extra/outputs/evoloop_k562/arm5"
+    - "export MPLCONFIGDIR=/tmp/$USER/mpl TMPDIR=/tmp/$USER/tmp"
+    - "mkdir -p /tmp/$USER/mpl /tmp/$USER/tmp $EVO_CELL_DIR"
+rules:
+  - "No compute on a login node: the controller itself runs as a Slurm job (evoloop controller)."
+  - "Request GPUs untyped; pin hardware with --constraint only when that type is actually free."
+  - "Never pip install from inside a job; the shared venv is installed from a login node."
+forbid:
+  qos: ["slow_nice"]
+  partition: []
