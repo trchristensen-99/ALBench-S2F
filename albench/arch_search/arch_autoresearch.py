@@ -545,6 +545,32 @@ def train_one(
                 _tr = _r.get("torch")
                 if _tr is not None:  # must be a CPU uint8 tensor whatever it was saved as
                     _tr = torch.as_tensor(_tr, dtype=torch.uint8).cpu()
+                # The checkpoint directory is keyed by (round, model index), NOT by the
+                # architecture that occupied that slot. Only round `start_rd`'s prompt is
+                # cached, so a job requeued during any later round RE-PROPOSES, and the new
+                # proposal lands in the same slot as the old one. Measured on 2026-12-30
+                # (cell w330rq_preempt_r1, job 4679388 requeued mid-model): the restarted
+                # run proposed a different network, load_state_dict raised on the missing
+                # keys, and the loop recorded `"status": "failed"` against an architecture
+                # that had never been trained -- a false failure in failed_runs.jsonl AND
+                # the loss of both the checkpointed model and the new proposal. The longer
+                # the per-model cap, the more that costs: at a 900-minute cap the discarded
+                # checkpoint is up to fifteen GPU-hours.
+                _have = model.state_dict()
+                _want = _st["model"]
+                _mismatch = [
+                    k
+                    for k in set(_have) | set(_want)
+                    if k not in _have
+                    or k not in _want
+                    or tuple(_have[k].shape) != tuple(_want[k].shape)
+                ]
+                if _mismatch:
+                    raise KeyError(
+                        f"checkpoint belongs to a different architecture "
+                        f"({len(_mismatch)} of {len(set(_have) | set(_want))} tensors differ, "
+                        f"e.g. {sorted(_mismatch)[:3]})"
+                    )
             except Exception as exc:
                 log(f"    [checkpoint unreadable ({exc}); starting over]")
                 _st = None
