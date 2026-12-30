@@ -175,8 +175,14 @@ for cell, (cfg, metas) in sorted(new.items()):
     )
 
     # ---- the checks, each naming the cell so a failure is actionable
+    #
+    # A cell with no models yet is a WARNING, not five failures. The per-model checks below
+    # read sets that are empty for such a cell, and an empty set trivially "differs" from
+    # every expected value -- which turned a mid-flight wave into 20 confident FAILs that
+    # said nothing. The cell-level args ARE still checked, because config.json exists from
+    # the first second and is where a mis-specified cap would show.
     if n == 0:
-        warn.append(f"{cell}: 0 models (cell may still be running)")
+        warn.append(f"{cell}: 0 models yet (cell still running; per-model checks deferred)")
     if a.get("task") != "yeast":
         fail.append(f"{cell}: config task={a.get('task')!r}, expected 'yeast'")
     for m in metas:
@@ -186,20 +192,20 @@ for cell, (cfg, metas) in sorted(new.items()):
         fail.append(f"{cell}: model_max_min={a.get('model_max_min')}, expected {EXPECTED_CAP_MIN}")
     if a.get("budget_hours") != EXPECTED_BUDGET_H:
         fail.append(f"{cell}: budget_hours={a.get('budget_hours')}, expected {EXPECTED_BUDGET_H}")
-    if set(gset) - {"v100"}:
+    if n and set(gset) - {"v100"}:
         fail.append(
             f"{cell}: ran on {gset} -- the {EXPECTED_CAP_MIN:.0f}min cap is sized for V100 ONLY"
         )
-    bad_cap = {c for c in caps if c != EXPECTED_CAP_S}
+    bad_cap = {c for c in caps if c != EXPECTED_CAP_S} if n else set()
     if bad_cap:
         fail.append(f"{cell}: time_cap_s={bad_cap}, expected {EXPECTED_CAP_S}")
-    if set(str(s) for s in shifts) - {"0"}:
+    if n and set(str(s) for s in shifts) - {"0"}:
         fail.append(
             f"{cell}: AL_SHIFT_MAX={shifts}, expected '0' (else +-10 bases of ZERO padding)"
         )
-    if set(str(i) for i in ilen) - {"150"}:
+    if n and set(str(i) for i in ilen) - {"150"}:
         fail.append(f"{cell}: input_length={ilen}, expected 150 (yeast standard)")
-    if set(str(i) for i in nout) - {"2"}:
+    if n and set(str(i) for i in nout) - {"2"}:
         fail.append(f"{cell}: n_out={nout}, expected 2 (Glu/Gly)")
     for m in metas:
         vpc = m.get("val_pearson_per_col")
@@ -297,9 +303,44 @@ print(
 )
 print(f"  V100 stop_reason tally ({n_models} models): {dict(new_stop)}")
 print()
-if new_eps and old_eps:
-    ratio = statistics.median(new_eps) / statistics.median(old_eps)
-    print(f"  median epoch ratio V100/H100 = {ratio:.2f}")
+
+# The epochs of models that hit the CAP are the sharp statistic. A model that early-stopped
+# converged and tells us nothing about whether the cap was big enough -- it would have
+# stopped at the same epoch on either class. Only a capped model was cut off BY the cap, so
+# comparing capped-model epochs across classes is what says whether 80 V100-minutes buys the
+# same training depth as 20 H100-minutes.
+old_cap_eps = [
+    m["epochs_trained"]
+    for _, ms in old.values()
+    for m in ms
+    if m.get("stop_reason") == "time_cap" and m.get("epochs_trained") is not None
+]
+new_cap_eps = [
+    m["epochs_trained"]
+    for _, ms in new.values()
+    for m in ms
+    if m.get("stop_reason") == "time_cap" and m.get("epochs_trained") is not None
+]
+print(f"  epochs among CAPPED models only -- H100: {desc(old_cap_eps)}")
+print(f"                                    V100: {desc(new_cap_eps)}")
+print()
+
+# Gated on sample size. With a handful of models the median is noise, and a verdict drawn
+# from it is worse than no verdict: the first run of this script called a wave undertrained
+# off two early-stopped models, neither of which had touched the cap.
+MIN_FOR_VERDICT = 20
+if n_models < MIN_FOR_VERDICT:
+    print(
+        f"  VERDICT DEFERRED: {n_models} V100 model(s) so far, need >= {MIN_FOR_VERDICT}.\n"
+        f"  (Of those, {new_capped} hit the cap. Until some do, there is nothing to compare:\n"
+        f"   an early-stopped model would have stopped at that epoch on either class.)"
+    )
+    warn.append(
+        f"epoch-match verdict deferred: only {n_models} V100 models (need {MIN_FOR_VERDICT})"
+    )
+elif new_cap_eps and old_cap_eps:
+    ratio = statistics.median(new_cap_eps) / statistics.median(old_cap_eps)
+    print(f"  median CAPPED-model epoch ratio V100/H100 = {ratio:.2f}")
     print("  Read it like this:")
     print("    ~1.0  the cap is compute-matched; the cells are comparable on training depth.")
     print("    <0.8  STILL UNDERTRAINED -- the 80min cap is too small; these cells are NOT")
@@ -308,12 +349,19 @@ if new_eps and old_eps:
     print("          pooling would hand their arms a compute advantage.")
     if ratio < 0.8:
         fail.append(
-            f"median epoch ratio {ratio:.2f} < 0.8 -- V100 cells are undertrained, do NOT pool"
+            f"capped-model epoch ratio {ratio:.2f} < 0.8 -- V100 cells undertrained, do NOT pool"
         )
     elif ratio > 1.3:
         warn.append(
-            f"median epoch ratio {ratio:.2f} > 1.3 -- V100 cells over-served; report split, not pooled"
+            f"capped-model epoch ratio {ratio:.2f} > 1.3 -- over-served; report split, not pooled"
         )
+else:
+    print(
+        f"  No V100 model has hit the {EXPECTED_CAP_MIN:.0f}min cap across {n_models} models"
+        f" (H100 capped {old_capped}/{old_n}).\n"
+        "  That is the GOOD outcome, not a missing measurement: it means the raised cap stopped\n"
+        "  binding altogether, so no V100 model was truncated by it."
+    )
 
 # ---------------------------------------------------------------- arms
 print()
