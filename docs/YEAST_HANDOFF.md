@@ -434,7 +434,23 @@ Output: `logs/yd207/split_*.json`, and the earlier run at
 For the two-condition arm the paired set is `pair_GluGly.tsv`, **1,013,124 rows** measured in
 both conditions; after deduplication, panel exclusion and the 22,000-row validation carve,
 **991,117 are available for training** — that is the ceiling for a two-condition model, and
-the 600k rung uses 61% of it. A larger single-condition set for pretraining comes from the
+the 600k rung uses 61% of it.
+
+**2026-12-31: the ceiling rungs now exist.** `pair_GluGly_d900000`, `_d975000` and `_d990000`
+were built (`scratchpad/w340/w340_corpus.sbatch`, job 4685251) with the same seed 42, the same
+`--val-size 20000 --val-margin 2000`, and therefore the same permutation: all four existing
+rungs came out row-for-row identical to the copies already on disk, measured across 8 files in
+two directories, so 30k→990k is one nested ladder. Requesting 1,000,000 and 1,013,124 is
+refused by the builder and the log names the real ceiling — the TSV's 1,013,124 rows become
+1,013,117 unique after the 150 bp normalisation, and 22,000 are the validation candidate
+block. `val_glugly20k.npz` is **reused, not re-carved** (the rebuild is row-for-row the
+existing file) and re-audited against the 990k pool: **0 exact and 0 one-substitution
+overlaps** over 20,000 validation rows × 240 neighbours each, plus 63,400 eval-panel rows
+(`$K/w340/split_pair_full.json`). The same carve drops 4 rows that *were* one substitution
+from the pool; at 4^80 neighbours those are real near-duplicate oligos in the de Boer library,
+not chance, which is why an exact-match test alone is not enough here.
+
+A larger single-condition set for pretraining comes from the
 DREAM `train.txt` (6,065,325 unique usable rows), but it is **glucose only**, so a model
 pretrained on it has seen one arm of the pair and not the other.
 
